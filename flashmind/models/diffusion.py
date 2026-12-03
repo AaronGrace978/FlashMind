@@ -1,0 +1,98 @@
+"""DIAMOND-style baseline: pixel-space diffusion of the next frame given recent frames + action.
+
+EDM preconditioning (Karras et al. 2022) and noisy-context augmentation (Alonso et al. 2024).
+"""
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from ..sim import N_ACTIONS
+from .common import FiLMBlock
+
+SIGMA_DATA = 0.5
+
+
+class UNet(nn.Module):
+    def __init__(self, ctx: int, ch=(64, 128, 256), emb: int = 256):
+        super().__init__()
+        self.act = nn.Embedding(N_ACTIONS, emb)
+        self.noise = nn.Sequential(nn.Linear(64, emb), nn.SiLU(), nn.Linear(emb, emb))
+        self.inp = nn.Conv2d(3 * (ctx + 1), ch[0], 3, padding=1)
+        self.down, self.up = nn.ModuleList(), nn.ModuleList()
+        c = ch[0]
+        for co in ch:
+            self.down.append(nn.ModuleList([FiLMBlock(c, co, emb), FiLMBlock(co, co, emb)]))
+            c = co
+        self.mid = nn.ModuleList([FiLMBlock(c, c, emb), FiLMBlock(c, c, emb)])
+        for co in reversed(ch):
+            self.up.append(nn.ModuleList([FiLMBlock(c + co, co, emb), FiLMBlock(co, co, emb)]))
+            c = co
+        self.out = nn.Sequential(nn.GroupNorm(8, c), nn.SiLU(), nn.Conv2d(c, 3, 3, padding=1))
+
+    def forward(self, x, ctx, action, c_noise):
+        f = torch.exp(torch.linspace(0, math.log(1000), 32, device=x.device))
+        a = c_noise[:, None] * f[None]
+        e = F.silu(self.noise(torch.cat([a.sin(), a.cos()], 1)) + self.act(action))
+        h = self.inp(torch.cat([x, ctx], 1))
+        skips = []
+        for i, (b1, b2) in enumerate(self.down):
+            h = b2(b1(h, e), e)
+            skips.append(h)
+            if i < len(self.down) - 1:
+                h = F.avg_pool2d(h, 2)
+        for b in self.mid:
+            h = b(h, e)
+        for i, (b1, b2) in enumerate(self.up):
+            if i > 0:
+                h = F.interpolate(h, scale_factor=2, mode="nearest")
+            h = b2(b1(torch.cat([h, skips.pop()], 1), e), e)
+        return self.out(h)
+
+
+def denoise(net: UNet, xn, sigma, ctx, action):
+    s = sigma[:, None, None, None]
+    c_skip = SIGMA_DATA ** 2 / (s ** 2 + SIGMA_DATA ** 2)
+    c_out = s * SIGMA_DATA / (s ** 2 + SIGMA_DATA ** 2).sqrt()
+    c_in = 1 / (s ** 2 + SIGMA_DATA ** 2).sqrt()
+    return c_skip * xn + c_out * net(c_in * xn, ctx, action, sigma.log() / 4)
+
+
+def diffusion_loss(net: UNet, target, ctx, action):
+    b = target.shape[0]
+    ctx = ctx + 0.1 * torch.rand(b, 1, 1, 1, device=ctx.device) * torch.randn_like(ctx)
+    sigma = (torch.randn(b, device=target.device) * 1.2 - 0.4).exp()
+    xn = target + sigma[:, None, None, None] * torch.randn_like(target)
+    pred = denoise(net, xn, sigma, ctx, action)
+    s = sigma[:, None, None, None]
+    weight = (s ** 2 + SIGMA_DATA ** 2) / (s * SIGMA_DATA) ** 2
+    return (weight * (pred.float() - target) ** 2).mean()
+
+
+class DiffusionWorldModel(nn.Module):
+    name = "diffusion"
+
+    def __init__(self, net: UNet, ctx: int, steps: int = 4):
+        super().__init__()
+        self.net, self.ctx_len, self.steps = net, ctx, steps
+
+    @torch.no_grad()
+    def start(self, ctx_frames: torch.Tensor, ctx_actions: torch.Tensor) -> None:
+        self.ctx = ctx_frames[:, -self.ctx_len:].flatten(1, 2)
+
+    @torch.no_grad()
+    def step(self, actions: torch.Tensor, sigma_max=5.0, sigma_min=0.002, rho=7) -> torch.Tensor:
+        dev = self.ctx.device
+        ramp = torch.linspace(0, 1, self.steps, device=dev)
+        sigmas = (sigma_max ** (1 / rho) + ramp * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))) ** rho
+        sigmas = torch.cat([sigmas, sigmas.new_zeros(1)])
+        b = self.ctx.shape[0]
+        x = torch.randn(b, 3, *self.ctx.shape[-2:], device=dev) * sigmas[0]
+        for i in range(self.steps):
+            sig = sigmas[i].expand(b)
+            d = (x - denoise(self.net, x, sig, self.ctx, actions)) / sigmas[i]
+            x = x + d * (sigmas[i + 1] - sigmas[i])
+        x = x.clamp(-1, 1)
+        self.ctx = torch.cat([self.ctx[:, 3:], x], 1)
+        return x
