@@ -1,5 +1,7 @@
 # FlashMind
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb)
+
 Small, playable, action-conditioned world models that are measured honestly.
 
 The first target is not "recreate Genie". It is:
@@ -38,7 +40,7 @@ python -m flashmind.cli all                 # full run: GPU recommended (Colab T
 ```
 
 Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-diffusion`, `evaluate`.
-Results land in `runs/results.md` and `runs/results.json`. On Colab, open `notebooks/flashmind_colab.ipynb`.
+Results land in `runs/results.md` and `runs/results.json`. On Colab, use the **Open in Colab** badge at the top (see the notebook's first cell for private-repo access).
 
 ### Smoke-test numbers (not results)
 
