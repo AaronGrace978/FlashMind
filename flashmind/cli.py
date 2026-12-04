@@ -94,7 +94,7 @@ def results_table(results: dict, dev: str, n_test: int) -> str:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=["data", "train-vae", "train-core", "train-diffusion", "evaluate", "all"])
+    p.add_argument("command", choices=["data", "train-vae", "train-core", "train-diffusion", "evaluate", "visualize", "all"])
     p.add_argument("--quick", action="store_true", help="tiny settings to check everything runs")
     p.add_argument("--data", type=Path, default=Path("data"))
     p.add_argument("--runs", type=Path, default=Path("runs"))
@@ -118,6 +118,11 @@ def main():
         train_diffusion(train, dev, cfg["diffusion"], cfg["batch"], args.runs / "diffusion.pt", ctx=CTX)
     if cmd in ("evaluate", "all"):
         evaluate(args.runs, cfg["test"], dev)
+    if cmd in ("visualize", "all"):
+        from .viz import visualize
+        torch.manual_seed(0)
+        for path in visualize(load_models(args.runs, dev), args.runs, CTX, dev):
+            print(f"wrote {path}")
 
 
 if __name__ == "__main__":

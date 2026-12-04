@@ -39,8 +39,8 @@ python -m flashmind.cli all --quick         # ~10 min on CPU: proves the pipelin
 python -m flashmind.cli all                 # full run: GPU recommended (Colab T4 or better)
 ```
 
-Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-diffusion`, `evaluate`.
-Results land in `runs/results.md` and `runs/results.json`. On Colab, use the **Open in Colab** badge at the top: set a T4 GPU and Run all. The code is packed inside the notebook, so no token is needed; after changing code, run `python scripts/build_colab_notebook.py` to repack it.
+Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-diffusion`, `evaluate`, `visualize`.
+Results land in `runs/results.md` and `runs/results.json`; `visualize` draws `runs/dreams.png` and `runs/dreams.gif` (the real world vs each model's dream from the same key presses). On Colab, use the **Open in Colab** badge at the top: set a T4 GPU and Run all. The code is packed inside the notebook, so no token is needed; after changing code, run `python scripts/build_colab_notebook.py` to repack it.
 
 ### Smoke-test numbers (not results)
 

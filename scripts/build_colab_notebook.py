@@ -34,6 +34,8 @@ def main():
              "!python -m pytest -q"),
         code("flag = '--quick' if QUICK else ''\n!python -m flashmind.cli all {flag}"),
         code("from IPython.display import Markdown, display\ndisplay(Markdown(open('runs/results.md').read()))"),
+        md("## What the models imagine\n\nTop row: the real world. Below it: each model's dream from the same key presses. The GIF plays the whole walk."),
+        code("from IPython.display import Image as Img\ndisplay(Img('runs/dreams.png'))\ndisplay(Img('runs/dreams.gif'))"),
     ]
     nb.metadata = {"accelerator": "GPU", "colab": {"gpuType": "T4"}, "kernelspec": {"name": "python3", "display_name": "Python 3"}}
     nbformat.write(nb, ROOT / "notebooks" / "flashmind_colab.ipynb")
