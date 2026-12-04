@@ -40,7 +40,7 @@ python -m flashmind.cli all                 # full run: GPU recommended (Colab T
 ```
 
 Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-diffusion`, `evaluate`.
-Results land in `runs/results.md` and `runs/results.json`. On Colab, use the **Open in Colab** badge at the top (see the notebook's first cell for private-repo access).
+Results land in `runs/results.md` and `runs/results.json`. On Colab, use the **Open in Colab** badge at the top: set a T4 GPU and Run all. The code is packed inside the notebook, so no token is needed; after changing code, run `python scripts/build_colab_notebook.py` to repack it.
 
 ### Smoke-test numbers (not results)
 
