@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="#run-it-on-colab"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"></a>
+  <a href="https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"></a>
   <a href="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml"><img src="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/PyTorch-2.2%2B-ee4c2c" alt="PyTorch 2.2+">
@@ -94,8 +94,8 @@ On real frames it is exact. Two baselines keep everyone honest:
 
 ## Run it on Colab
 
-1. Download [`notebooks/flashmind_colab.ipynb`](notebooks/flashmind_colab.ipynb) and upload it in Colab (**File → Upload notebook**).
-   While the repo is private, the Colab badge can't open it directly; use **File → Open notebook → GitHub**, tick **Include private repos**, and sign in instead.
+1. Click [**Open in Colab**](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb). It opens the WebGL training notebook from `main`.
+   While the repo is private, Colab asks you to sign in to GitHub the first time: allow it (and tick **Include private repos** if asked).
 2. **Runtime → Change runtime type → A100 GPU, High-RAM.** A T4 works too, slower.
 3. In the first cell keep `WORLD = 'webgl'`, pick `LOOK` (`hd`, `paper`, `comic`, `cel`, `lowpoly`), `BIOMES`, `PRESET` and `RES`, then **Runtime → Run all**.
 
