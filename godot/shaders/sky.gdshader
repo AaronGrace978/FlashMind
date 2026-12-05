@@ -2,8 +2,8 @@
 // No TIME: the sky is static, so the same pose always renders the same frame.
 shader_type sky;
 
-uniform vec3 zenith : source_color = vec3(0.27, 0.49, 0.82);
-uniform vec3 haze : source_color = vec3(0.80, 0.86, 0.92);
+uniform vec3 zenith : source_color = vec3(0.20, 0.43, 0.85);
+uniform vec3 haze : source_color = vec3(0.72, 0.82, 0.93);
 uniform vec3 sun_tint : source_color = vec3(1.0, 0.95, 0.84);
 uniform vec2 cloud_offset = vec2(0.0);
 
@@ -41,9 +41,11 @@ void sky() {
 		col = h * 0.92;
 	}
 	vec2 uv = d.xz / (d.y + 0.12) * 1.4 + cloud_offset;
-	float c = smoothstep(0.52, 0.78, fbm(uv)) * smoothstep(0.0, 0.18, d.y);
-	vec3 cloud = mix(vec3(0.93, 0.95, 0.98), sun_tint, 0.5 * pow(to_sun, 3.0));
-	col = mix(col, cloud, c * 0.85);
+	float dens = fbm(uv);
+	float c = smoothstep(0.46, 0.74, dens) * smoothstep(0.0, 0.18, d.y);
+	vec3 cloud = mix(vec3(0.97, 0.98, 1.0), vec3(0.70, 0.76, 0.86), smoothstep(0.6, 0.9, dens));   // shaded bellies
+	cloud = mix(cloud, sun_tint, 0.5 * pow(to_sun, 3.0));
+	col = mix(col, cloud, c * 0.9);
 	col += sun_tint * (step(0.9993, to_sun) * 6.0 + pow(to_sun, 600.0) * 2.0 + pow(to_sun, 12.0) * 0.18) * (1.0 - c * 0.8);
 	COLOR = col;
 }

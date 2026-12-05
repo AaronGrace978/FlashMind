@@ -12,18 +12,20 @@ extends Node3D
 const WorldData = preload("res://scripts/world_data.gd")
 
 const CELL := 2.0                       # terrain grid spacing (world units)
-const GRASS_PER_TILE := 14000
+const GRASS_PER_TILE := 42000            # drawn only within GRASS_RANGE of the camera
+const GRASS_CHUNK := 32.0
+const GRASS_RANGE := 58.0
 const WATER_Y := -0.25
 
-const GRASS_A := Color(78 / 255.0, 160 / 255.0, 52 / 255.0)
-const GRASS_B := Color(46 / 255.0, 128 / 255.0, 44 / 255.0)
-const GRASS_TIP := Color(150 / 255.0, 215 / 255.0, 80 / 255.0)
-const SAND := Color(222 / 255.0, 204 / 255.0, 150 / 255.0)
+const GRASS_A := Color(90 / 255.0, 172 / 255.0, 52 / 255.0)
+const GRASS_B := Color(50 / 255.0, 138 / 255.0, 46 / 255.0)
+const GRASS_TIP := Color(176 / 255.0, 228 / 255.0, 86 / 255.0)
+const SAND := Color(232 / 255.0, 212 / 255.0, 152 / 255.0)
 const LAKE_BED := Color(40 / 255.0, 90 / 255.0, 110 / 255.0)
 const BARK := Color(105 / 255.0, 74 / 255.0, 48 / 255.0)
-const PINE_A := Color(28 / 255.0, 98 / 255.0, 52 / 255.0)
-const PINE_B := Color(46 / 255.0, 132 / 255.0, 62 / 255.0)
-const ROCK := Color(108 / 255.0, 116 / 255.0, 150 / 255.0)
+const PINE_A := Color(22 / 255.0, 88 / 255.0, 48 / 255.0)
+const PINE_B := Color(44 / 255.0, 130 / 255.0, 60 / 255.0)
+const ROCK := Color(84 / 255.0, 94 / 255.0, 138 / 255.0)
 const SNOW := Color(240 / 255.0, 244 / 255.0, 252 / 255.0)
 const CRYSTAL := [Color(90 / 255.0, 190 / 255.0, 255 / 255.0), Color(160 / 255.0, 90 / 255.0, 255 / 255.0), Color(120 / 255.0, 240 / 255.0, 255 / 255.0)]
 
@@ -128,6 +130,8 @@ func _terrain() -> MeshInstance3D:
 			var t := data.tint[WorldData._cell(x, y)]
 			var c := GRASS_A.lerp(GRASS_B, clampf((t - 0.35) / 0.3, 0, 1))
 			c = c.darkened(0.12 * clampf((h - 0.75) / 0.2, 0, 1))
+			var sp := fposmod(sin(i * 12.9898 + j * 78.233) * 43758.5453, 1.0)
+			c = c.lerp(GRASS_TIP, 0.14 * sp).darkened(0.06 * (1.0 - sp))
 			var z := 0.0
 			if h < data.water_level:
 				var depth := clampf((data.water_level - h) / 0.08, 0, 1)
@@ -156,11 +160,8 @@ func _terrain() -> MeshInstance3D:
 func _water() -> MeshInstance3D:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(WorldData.MAP, WorldData.MAP)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(40 / 255.0, 105 / 255.0, 160 / 255.0)
-	m.metallic = 0.35
-	m.roughness = 0.04
-	m.metallic_specular = 0.9
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/water.gdshader")
 	var mi := MeshInstance3D.new()
 	mi.name = "Water"
 	mi.mesh = pm
@@ -170,48 +171,70 @@ func _water() -> MeshInstance3D:
 	return mi
 
 
-func _grass() -> MultiMeshInstance3D:
-	# one blade: a thin bent triangle pair, dark at the root and bright at the tip
+func _grass() -> Node3D:
+	## Dense grass in 32 x 32 chunks; each chunk is drawn only near the camera, so the
+	## foreground is lush and the cost stays low (the terrain colours carry the distance).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var root := Color(0.55, 0.55, 0.55)
-	var mid := Color(0.85, 0.85, 0.85)
-	_tri(st, Vector3(-0.13, 0, 0), Vector3(0.02, 0.55, 0.06), Vector3(0.13, 0, 0), root, mid, root)
-	_tri(st, Vector3(-0.07, 0.5, 0.05), Vector3(0.05, 1.0, 0.22), Vector3(0.09, 0.5, 0.05), mid, Color.WHITE, mid)
+	var root_c := Color(0.45, 0.45, 0.45)
+	var mid := Color(0.8, 0.8, 0.8)
+	# a curved blade in three segments, dark at the root, bright at the tip
+	_tri(st, Vector3(-0.16, 0, 0), Vector3(-0.1, 0.45, 0.05), Vector3(0.16, 0, 0), root_c, mid, root_c)
+	_tri(st, Vector3(0.16, 0, 0), Vector3(-0.1, 0.45, 0.05), Vector3(0.1, 0.45, 0.05), root_c, mid, mid)
+	_tri(st, Vector3(-0.1, 0.45, 0.05), Vector3(-0.05, 0.78, 0.17), Vector3(0.1, 0.45, 0.05), mid, Color.WHITE, mid)
+	_tri(st, Vector3(0.1, 0.45, 0.05), Vector3(-0.05, 0.78, 0.17), Vector3(0.06, 0.78, 0.17), mid, Color.WHITE, Color.WHITE)
+	_tri(st, Vector3(-0.05, 0.78, 0.17), Vector3(0.02, 1.0, 0.38), Vector3(0.06, 0.78, 0.17), Color.WHITE, Color.WHITE, Color.WHITE)
 	st.generate_normals()
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = st.commit()
+	var blade := st.commit()
+	var mat := _vc_material(0.75, BaseMaterial3D.CULL_DISABLED)
+	var n := int(WorldData.MAP / GRASS_CHUNK)
+	var xs := []
+	var cs := []
+	for _k in range(n * n):
+		xs.append([])
+		cs.append([])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = data.seed * 7919 + 17
-	var xs: Array[Transform3D] = []
-	var cs: Array[Color] = []
-	var tries := 0
-	while xs.size() < GRASS_PER_TILE and tries < GRASS_PER_TILE * 3:
-		tries += 1
+	for _i in range(GRASS_PER_TILE):
 		var x := rng.randf() * WorldData.MAP
 		var y := rng.randf() * WorldData.MAP
 		var c := WorldData._cell(x, y)
+		var yaw := rng.randf() * TAU
+		var tilt := rng.randf_range(-0.3, 0.3)
+		var hgt := rng.randf_range(0.9, 2.4)
+		var wid := rng.randf_range(0.8, 1.5)
+		var shade := rng.randf()
 		if data.water[c] == 1 or data.sand[c] == 1:
 			continue
-		var b := Basis(Vector3.UP, rng.randf() * TAU)
-		b = b.rotated(Vector3(1, 0, 0), rng.randf_range(-0.25, 0.25))
-		var hgt := rng.randf_range(0.7, 1.8)
-		b = b.scaled(Vector3(rng.randf_range(0.8, 1.4), hgt, 1.0))
-		xs.append(Transform3D(b, Vector3(x, 0, y)))
+		var b := Basis(Vector3.UP, yaw).rotated(Vector3(1, 0, 0), tilt).scaled(Vector3(wid, hgt, 1.0))
+		var cx := int(x / GRASS_CHUNK)
+		var cy := int(y / GRASS_CHUNK)
+		var k := cy * n + cx
+		var center := Vector3((cx + 0.5) * GRASS_CHUNK, 0, (cy + 0.5) * GRASS_CHUNK)
+		xs[k].append(Transform3D(b, Vector3(x, 0, y) - center))
 		var t := data.tint[c]
-		cs.append(GRASS_A.lerp(GRASS_TIP, rng.randf_range(0.0, 0.7)).lerp(GRASS_B, clampf(t - 0.3, 0, 0.6)))
-	mm.instance_count = xs.size()
-	for i in range(xs.size()):
-		mm.set_instance_transform(i, xs[i])
-		mm.set_instance_color(i, cs[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "Grass"
-	mmi.multimesh = mm
-	mmi.material_override = _vc_material(0.8, BaseMaterial3D.CULL_DISABLED)
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mmi
+		cs[k].append(GRASS_B.lerp(GRASS_TIP, shade * 0.85).lerp(GRASS_A, clampf(t - 0.3, 0, 0.5)))
+	var root := Node3D.new()
+	root.name = "Grass"
+	for k in range(n * n):
+		if xs[k].is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = blade
+		mm.instance_count = xs[k].size()
+		for i in range(xs[k].size()):
+			mm.set_instance_transform(i, xs[k][i])
+			mm.set_instance_color(i, cs[k][i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.position = Vector3((k % n + 0.5) * GRASS_CHUNK, 0, (int(k / n) + 0.5) * GRASS_CHUNK)
+		mmi.visibility_range_end = GRASS_RANGE
+		root.add_child(mmi)
+	return root
 
 
 func _pines() -> Node3D:
@@ -229,7 +252,7 @@ func _pines() -> Node3D:
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		_frustum(st, Vector3.ZERO, 0.75, 0.5, 0.0, ch - rz + 0.6, 6, BARK.darkened(0.2), BARK)
 		var green := PINE_A.lerp(PINE_B, rng.randf())
-		var tiers := 3
+		var tiers := 3 + rng.randi_range(0, 1)
 		# foliage starts above eye height: the rules let the camera stand 2.5 units from a trunk,
 		# well inside the crown's radius, so lower branches would fill the whole view
 		var bottom := maxf(ch - rz, WorldData.EYE + 1.2)
@@ -239,8 +262,11 @@ func _pines() -> Node3D:
 			var y0 := lerpf(bottom, top - 2.5, f0)
 			var y1 := y0 + (top - bottom) * 0.55
 			var rad := r * (1.15 - 0.3 * f0)
-			_frustum(st, Vector3.ZERO, rad, 0.0, y0, y1, 7, green.darkened(0.25), green.lightened(0.15),
-					PackedFloat32Array(), rng.randf() * TAU)
+			var jit := PackedFloat32Array()
+			for _s in range(7):
+				jit.append(rng.randf_range(0.82, 1.12))
+			_frustum(st, Vector3.ZERO, rad, 0.0, y0, y1, 7, green.darkened(0.45), green.lightened(0.22),
+					jit, rng.randf() * TAU)
 		st.generate_normals()
 		var mi := MeshInstance3D.new()
 		mi.mesh = st.commit()
@@ -263,7 +289,7 @@ func _crystals() -> Node3D:
 		m.roughness = 0.15
 		m.emission_enabled = true
 		m.emission = c
-		m.emission_energy_multiplier = 0.35
+		m.emission_energy_multiplier = 1.1
 		m.rim_enabled = true
 		m.rim = 0.6
 		mats.append(m)
@@ -274,8 +300,8 @@ func _crystals() -> Node3D:
 		for k in range(shards):
 			var lean := Vector3(rng.randf_range(-0.35, 0.35), 1.0, rng.randf_range(-0.35, 0.35)).normalized()
 			var base := Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5))
-			var hgt := rng.randf_range(1.4, 3.4) * (1.0 if k == 0 else 0.7)
-			var rad := rng.randf_range(0.25, 0.45)
+			var hgt := rng.randf_range(2.0, 4.2) * (1.0 if k == 0 else 0.68)
+			var rad := rng.randf_range(0.32, 0.58)
 			_shard(st, base, lean, rad, hgt)
 		st.generate_normals()
 		var mi := MeshInstance3D.new()

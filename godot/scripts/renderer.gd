@@ -56,8 +56,8 @@ func _ready() -> void:
 	camera.current = true
 
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.25
+	sun.light_color = Color(1.0, 0.93, 0.80)
+	sun.light_energy = 1.45
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 140.0
 	sun.shadow_blur = 1.5
@@ -78,7 +78,7 @@ func _ready() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.80, 0.86, 0.92)
+	env.fog_light_color = Color(0.74, 0.83, 0.93)
 	env.fog_density = 0.0028
 	env.fog_sky_affect = 0.0
 	env.fog_aerial_perspective = 0.2
