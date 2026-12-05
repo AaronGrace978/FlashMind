@@ -106,10 +106,11 @@ Checkpoints and results go to Google Drive; if Colab disconnects, **Run all** ag
 ## Run it locally
 
 ```bash
-pip install -e .[dev]
-python -m pytest -q                                          # simulators, probe and gate checks
-python -m flashmind.cli all --world 3d --quick               # ~10 min on CPU: proves the pipeline runs
-python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real run
+pip install -e .[dev] playwright
+python -m playwright install --with-deps chromium            # headless Chrome for the WebGL worlds
+python -m pytest -q                                          # worlds, probe and gate checks
+python -m flashmind.cli all --world webgl --quick            # ~15 min on CPU: proves the pipeline runs
+python -m flashmind.cli all --world webgl --look hd --preset full --res 128   # the real run (GPU)
 ```
 
 | Option | Values |
@@ -118,7 +119,7 @@ python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real run
 | `--look`, `--biomes` | webgl only: `hd`, `lowpoly`, `cel`, `paper`, `comic`; `all` or e.g. `jungle,snow,city` |
 | `--preset` | `quick` (smoke test), `full` (T4-sized), `a100` (4,000 worlds, bf16) |
 | `--res` | `64` or `128` (not for 2D; about 4× the cost) |
-| `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`) |
+| `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`, e.g. `runs/webgl_hd_all`) |
 | `--fresh` | redo stages whose output already exists |
 
 Stages can also run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
