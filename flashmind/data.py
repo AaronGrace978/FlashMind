@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .sim import RES, DinoWorld, StickyPolicy
+from . import policies
+from .sim import RES, DinoWorld
 
 TRAIN_SEED0, VAL_SEED0, TEST_SEED0 = 0, 1_000_000, 2_000_000
 WORLDS = ("2d", "3d")
@@ -31,9 +32,9 @@ def _pose(world):
 
 
 def _episode(args):
-    kind, seed, steps, res = args
+    kind, seed, steps, res, policy_name = args
     world = make_world(kind, seed, res)
-    policy = StickyPolicy(np.random.default_rng(seed + 7_777_777))
+    policy = policies.make(policy_name, seed, kind)
     frames = np.zeros((steps + 1, res, res, 3), np.uint8)
     actions = np.zeros(steps, np.int64)
     states = np.zeros((steps + 1, 3), np.float32)       # x, y, facing (2d) or heading (3d)
@@ -43,12 +44,15 @@ def _episode(args):
         actions[t] = a
         frames[t + 1] = world.step(a)
         states[t + 1] = _pose(world)
-    return frames, actions, states
+        policy.observe(a, not np.array_equal(states[t + 1], states[t]))
+    return frames, actions, states, policies.policy_id(policy.name)
 
 
-def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None):
+def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None,
+           policy: str = "sticky"):
+    """Record one episode per seed. `policy` picks the player (see flashmind.policies)."""
     seeds = list(seeds)
-    jobs = [(world, int(s), steps, res) for s in seeds]
+    jobs = [(world, int(s), steps, res, policy) for s in seeds]
     workers = workers or min(len(seeds), os.cpu_count() or 1)
     if workers > 1 and len(seeds) >= 8:
         with ProcessPoolExecutor(workers) as pool:
@@ -60,19 +64,26 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
         "actions": np.stack([e[1] for e in eps]),
         "states": np.stack([e[2] for e in eps]),
         "seeds": np.array(seeds),
+        "policy": np.array([e[3] for e in eps], np.int8),
     }
 
 
-def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", res: int = RES) -> None:
+def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", res: int = RES,
+                policy: str = "sticky") -> None:
     out.mkdir(parents=True, exist_ok=True)
     for name, seed0, n in (("train", TRAIN_SEED0, train), ("val", VAL_SEED0, val)):
-        data = record(range(seed0, seed0 + n), steps, world, res)
+        data = record(range(seed0, seed0 + n), steps, world, res, policy=policy)
         np.savez(out / f"{name}.npz", **data)
         print(f"{name}: {n} {world} worlds x {steps} steps = {n * steps:,} transitions, "
               f"{data['frames'].nbytes / 1e9:.2f} GB", flush=True)
 
 
 def load(path: Path) -> dict:
+    """A split as one dict: `data/<world>/train.npz`, or a sharded dataset (flashmind.dataset)."""
+    path = Path(path)
+    if not path.exists() and (path.parent / "manifest.json").exists():
+        from .dataset import load_split
+        return load_split(path.parent, path.stem)
     with np.load(path) as f:
         return {k: f[k] for k in f.files}
 
