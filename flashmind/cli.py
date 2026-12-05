@@ -1,4 +1,9 @@
-"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,all} [--quick]"""
+"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,visualize,all}
+       [--world 2d|3d] [--preset quick|full|a100] [--res 64|128]
+
+`all` skips any stage whose output already exists (use --fresh to redo), and training
+resumes from its last checkpoint, so re-running after a Colab disconnect continues.
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,17 +13,17 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from . import gates
-from .data import TEST_SEED0, load, make_splits, record
+from .data import TEST_SEED0, WORLDS, load, make_splits, record
 from .models import CopyLast, DiffusionWorldModel, LatentGRUWorldModel, VAE
 from .models.diffusion import UNet
 from .models.latent_gru import LatentGRUCore
-from .train import train_core, train_diffusion, train_vae
+from .train import on_device, train_core, train_diffusion, train_vae
 
 PRESETS = {
-    #           worlds  val steps  vae_steps core_steps diff_steps batch test_worlds
+    #   worlds, val worlds, steps per episode, training steps per model, batch, held-out test worlds
     "quick": dict(train=40, val=8, steps=48, vae=200, core=150, diffusion=150, batch=8, test=6),
     "full": dict(train=2000, val=100, steps=96, vae=15_000, core=20_000, diffusion=30_000, batch=64, test=64),
+    "a100": dict(train=4000, val=100, steps=96, vae=25_000, core=30_000, diffusion=50_000, batch=128, test=64),
 }
 CTX = 4
 
@@ -27,14 +32,26 @@ def device():
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
+def gates_for(world: str):
+    if world == "3d":
+        from . import gates3d as g
+    else:
+        from . import gates as g
+    return g
+
+
 def load_models(runs: Path, dev, diffusion_steps=(1, 4)):
     models = [CopyLast()]
-    if (runs / "vae.pt").exists() and (runs / "core.pt").exists():
+    if (runs / "vae.pt").exists():
         vae = VAE().to(dev)
         vae.load_state_dict(torch.load(runs / "vae.pt", map_location=dev)["state"])
-        core = LatentGRUCore().to(dev)
-        core.load_state_dict(torch.load(runs / "core.pt", map_location=dev)["state"])
-        models.append(LatentGRUWorldModel(vae, core).eval())
+        for fname, name in (("core.pt", "latent-gru"), ("core_shuffled.pt", "latent-gru-shuffled")):
+            if (runs / fname).exists():
+                core = LatentGRUCore().to(dev)
+                core.load_state_dict(torch.load(runs / fname, map_location=dev)["state"])
+                m = LatentGRUWorldModel(vae, core).eval()
+                m.name = name
+                models.append(m)
     if (runs / "diffusion.pt").exists():
         ck = torch.load(runs / "diffusion.pt", map_location=dev)
         net = UNet(ck["ctx"]).to(dev)
@@ -46,24 +63,27 @@ def load_models(runs: Path, dev, diffusion_steps=(1, 4)):
     return models
 
 
-def evaluate(runs: Path, n_test: int, dev):
+def evaluate(runs: Path, n_test: int, dev, world: str, res: int):
     torch.manual_seed(0)
     np.random.seed(0)
-    test = record(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64)
+    g = gates_for(world)
+    test = record(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res)
     results = {}
     for model in load_models(runs, dev):
         print(f"\n== {model.name} ==", flush=True)
         r = {}
-        for gate in (gates.control_gate, gates.rollout_gate, gates.memory_gate, gates.cost_gate):
+        for gate in (g.control_gate, g.rollout_gate, g.memory_gate, g.cost_gate):
             r.update(gate(model, test, CTX, dev))
         results[model.name] = r
         print(json.dumps(r, indent=1), flush=True)
-    (runs / "results.json").write_text(json.dumps({"device": str(dev), "test_worlds": n_test, "results": results}, indent=2))
-    (runs / "results.md").write_text(results_table(results, str(dev), n_test))
-    print("\n" + results_table(results, str(dev), n_test))
+    meta = f"{world} world · {res}x{res} · held-out worlds: {n_test} · device: {dev}"
+    (runs / "results.json").write_text(json.dumps({"world": world, "res": res, "device": str(dev),
+                                                   "test_worlds": n_test, "results": results}, indent=2))
+    (runs / "results.md").write_text(results_table(results, meta))
+    print("\n" + results_table(results, meta))
 
 
-def results_table(results: dict, dev: str, n_test: int) -> str:
+def results_table(results: dict, meta: str) -> str:
     cols = [
         ("control_acc", "Control ↑", "{:.0%}"),
         ("control_acc_wrong_actions", "Wrong-action ↓", "{:.0%}"),
@@ -73,14 +93,15 @@ def results_table(results: dict, dev: str, n_test: int) -> str:
         ("pos_hit@64", "Pos @64 ↑", "{:.0%}"),
         ("round_trip@8", "Round trip @8 ↑", "{:.0%}"),
         ("round_trip@16", "Round trip @16 ↑", "{:.0%}"),
-        ("return_mse@8", "Return MSE @8 ↓", "{:.4f}"),
+        ("look_back@4", "Look back 90° ↑", "{:.0%}"),
+        ("look_back@8", "Look back 180° ↑", "{:.0%}"),
         ("return_mse@16", "Return MSE @16 ↓", "{:.4f}"),
         ("ms_per_frame_p50", "ms/frame p50", "{:.1f}"),
-        ("ms_per_frame_p95", "ms/frame p95", "{:.1f}"),
         ("gpu_s_per_s@24fps", "GPU-s per s", "{:.2f}"),
         ("params_M", "Params (M)", "{:.1f}"),
     ]
-    lines = [f"Held-out worlds: {n_test} · device: {dev}", "",
+    cols = [c for c in cols if any(c[0] in r for r in results.values())]
+    lines = [meta, "",
              "| Model | " + " | ".join(c[1] for c in cols) + " |",
              "|---|" + "---|" * len(cols)]
     for name, r in results.items():
@@ -94,34 +115,72 @@ def results_table(results: dict, dev: str, n_test: int) -> str:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=["data", "train-vae", "train-core", "train-diffusion", "evaluate", "visualize", "all"])
-    p.add_argument("--quick", action="store_true", help="tiny settings to check everything runs")
-    p.add_argument("--data", type=Path, default=Path("data"))
-    p.add_argument("--runs", type=Path, default=Path("runs"))
+    p.add_argument("command", choices=["data", "train-vae", "train-core", "train-core-shuffled",
+                                       "train-diffusion", "evaluate", "visualize", "all"])
+    p.add_argument("--world", choices=WORLDS, default="2d")
+    p.add_argument("--preset", choices=list(PRESETS), default="full")
+    p.add_argument("--quick", action="store_true", help="same as --preset quick")
+    p.add_argument("--res", type=int, default=64, help="frame size; the 3D world also renders 128")
+    p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
+    p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
+    p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
     args = p.parse_args()
-    cfg = PRESETS["quick" if args.quick else "full"]
+    preset = "quick" if args.quick else args.preset
+    cfg = PRESETS[preset]
     dev = device()
-    args.runs.mkdir(parents=True, exist_ok=True)
-    print(f"device: {dev}  preset: {'quick' if args.quick else 'full'}", flush=True)
+    if dev.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
+    data_dir = args.data or Path("data") / args.world
+    runs = args.runs or Path("runs") / args.world
+    runs.mkdir(parents=True, exist_ok=True)
+    gpu = torch.cuda.get_device_name() if dev.type == "cuda" else "cpu"
+    print(f"device: {gpu}  world: {args.world}  res: {args.res}  preset: {preset}", flush=True)
     cmd = args.command
-    if cmd in ("data", "all"):
-        make_splits(args.data, cfg["train"], cfg["val"], cfg["steps"])
-    if cmd in ("train-vae", "train-core", "train-diffusion", "all"):
-        train = load(args.data / "train.npz")
-    if cmd in ("train-vae", "all"):
-        train_vae(train, dev, cfg["vae"], cfg["batch"], args.runs / "vae.pt")
-    if cmd in ("train-core", "all"):
-        vae = VAE().to(dev)
-        vae.load_state_dict(torch.load(args.runs / "vae.pt", map_location=dev)["state"])
-        train_core(train, vae, dev, cfg["core"], cfg["batch"], args.runs / "core.pt", ctx=CTX)
-    if cmd in ("train-diffusion", "all"):
-        train_diffusion(train, dev, cfg["diffusion"], cfg["batch"], args.runs / "diffusion.pt", ctx=CTX)
+    run_all = cmd == "all"
+
+    def todo(stage: str, path: Path) -> bool:
+        if cmd == stage:
+            return True
+        if not run_all:
+            return False
+        if path.exists() and not args.fresh:
+            print(f"skip {stage}: {path} exists (--fresh to redo)", flush=True)
+            return False
+        return True
+
+    if todo("data", data_dir / "train.npz"):
+        make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res)
+    train = None
+
+    def train_data():
+        nonlocal train
+        if train is None:
+            train = on_device(load(data_dir / "train.npz"), dev)
+        return train
+
+    def vae():
+        v = VAE().to(dev)
+        v.load_state_dict(torch.load(runs / "vae.pt", map_location=dev)["state"])
+        return v
+
+    if todo("train-vae", runs / "vae.pt"):
+        train_vae(train_data(), dev, cfg["vae"], cfg["batch"], runs / "vae.pt")
+    if todo("train-core", runs / "core.pt"):
+        train_core(train_data(), vae(), dev, cfg["core"], cfg["batch"], runs / "core.pt", ctx=CTX)
+    if todo("train-core-shuffled", runs / "core_shuffled.pt"):
+        train_core(train_data(), vae(), dev, cfg["core"], cfg["batch"], runs / "core_shuffled.pt", ctx=CTX,
+                   shuffle_actions=True)
+    if todo("train-diffusion", runs / "diffusion.pt"):
+        train_diffusion(train_data(), dev, cfg["diffusion"], cfg["batch"], runs / "diffusion.pt", ctx=CTX)
+    train = None
     if cmd in ("evaluate", "all"):
-        evaluate(args.runs, cfg["test"], dev)
+        evaluate(runs, cfg["test"], dev, args.world, args.res)
     if cmd in ("visualize", "all"):
         from .viz import visualize
         torch.manual_seed(0)
-        for path in visualize(load_models(args.runs, dev), args.runs, CTX, dev):
+        for path in visualize(load_models(runs, dev), runs, CTX, dev, world=args.world, res=args.res):
             print(f"wrote {path}")
 
 
