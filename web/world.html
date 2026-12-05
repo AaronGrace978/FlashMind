@@ -88,6 +88,7 @@ input[type=range]{accent-color:var(--acc);width:min(220px,100%)}
 <script type="x-shader/x-fragment" id="common">
 precision highp float; precision highp sampler2DShadow;
 uniform vec3 uSun, uSunCol, uZenith, uHorizon, uCam; uniform float uFog; uniform int uStyle;  // 0 low-poly, 1 cel, 2 paper, 3 comic ink, 4 HD
+uniform int uBiome;  // 0 jungle 1 desert 2 city 3 snow 4 volcano 5 autumn 6 alien 7 island
 uniform sampler2DShadow uShadow; uniform mat4 uLightVP;
 uniform highp sampler2D uH; uniform mediump sampler2D uGround;   // heights and ground colour (HD look)
 float hTex(int x,int z){ return texelFetch(uH,ivec2((x%128+128)%128,(z%128+128)%128),0).r; }
@@ -126,9 +127,9 @@ void main(){ vS=aSway; vCtr=iPS.xyz+vec3(uTile.x,0.0,uTile.y); float r=iRot+uSpi
   w.xz+=aSway*uWind*vec2(sin(ph),cos(ph*0.83))*0.22*iPS.w; vW=w; vC=aCol; vG=aGlow; gl_Position=uVP*vec4(w,1.0); }
 </script>
 <script type="x-shader/x-fragment" id="objFS">
-in vec3 vW; in vec3 vC; in float vG; in float vS; in vec3 vCtr; out vec4 o; uniform int uTerrain, uRound;
+in vec3 vW; in vec3 vC; in float vG; in float vS; in vec3 vCtr; out vec4 o; uniform int uTerrain, uRound; uniform float uTime;
 void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,uCam-vW)<0.0) n=-n;
-  vec3 a=vC; float trans=0.22;
+  vec3 a=vC, extra=vec3(0.0); float trans=0.22, wetMul=1.0, emit=0.0;
   if(uStyle==4){
     if(uTerrain==1){                                   // smooth, textured ground
       vec2 p=vW.xz; float e=0.9;
@@ -137,6 +138,18 @@ void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,uCam-vW)<0.0) 
       float d1=fbm2(p*0.3), d2=vnz(p*2.7), d3=vnz(p*9.0);
       a=mix(vC,g,0.8)*(0.78+0.42*d1)*(0.93+0.1*d2)*(0.96+0.06*d3);
       n=normalize(n+vec3(vnz(p*2.7+3.1)-0.5,0.0,vnz(p*2.7+8.4)-0.5)*0.3);
+      if(uBiome==3){                                   // snow: glitter that shifts as you move
+        vec3 V=normalize(uCam-vW); a=mix(vC,g,0.8)*(0.92+0.1*d1);
+        float sp=step(0.992,hn(floor(p*24.0)+floor(V.xz*26.0)*7.13)); extra+=uSunCol*sp*2.2;
+      } else if(uBiome==1){                            // desert: wind ripples
+        vec2 rd=normalize(vec2(1.0,0.35)); float ph=dot(p,rd)*2.8+fbm2(p*0.15)*9.0;
+        n=normalize(n+vec3(rd.x,0.0,rd.y)*cos(ph)*0.25); a*=0.95+0.07*sin(ph);
+      } else if(uBiome==4){                            // volcano: cracks glowing with lava
+        float f=abs(fbm2(p*0.22)-0.5), cr=1.0-smoothstep(0.0,0.028,f), pulse=0.6+0.4*sin(uTime*1.3+fbm2(p*0.05)*12.0);
+        emit=cr*pulse*smoothstep(0.6,0.9,n.y); a=mix(a,a*0.5,smoothstep(0.08,0.0,f)*0.6);
+      } else if(uBiome==2){                            // city: puddles
+        wetMul=mix(0.2,1.5,smoothstep(0.42,0.62,fbm2(p*0.18)));
+      }
     } else {                                           // props: surface variation, softer foliage
       a*=0.86+0.22*vnz(vW.xz*1.7+vW.y*2.3);
       if(uRound==1){ vec3 rd=vW-vCtr; rd.y*=0.3; if(dot(rd,rd)>1e-4){ vec3 rn=normalize(rd); n=normalize(mix(n,rn,dot(rn,n)>-0.2?0.6:0.0)); } }
@@ -145,10 +158,10 @@ void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,uCam-vW)<0.0) 
   }
   float sh=shadowAt(vW,n); vec3 c=light(a,n,vW,sh);
   c+=a*uSunCol*max(dot(-n,uSun),0.0)*trans*sh;
-  float wet=max(-vG,0.0);
+  float wet=max(-vG,0.0)*wetMul;
   if(wet>0.0){ vec3 V=normalize(uCam-vW); vec3 rn=normalize(vec3(sin(vW.x*2.3+vW.z*0.7)*0.03,1.0,cos(vW.z*2.1-vW.x*0.4)*0.03));
     float fr=0.05+0.95*pow(1.0-max(dot(rn,V),0.0),4.0); c=mix(c,sky(reflect(-V,rn))*1.1,clamp(fr*wet*1.4,0.0,0.9)); }
-  c+=a*max(vG,0.0)*3.0;
+  c+=a*max(vG,0.0)*3.0+extra*sh+vec3(2.6,0.6,0.08)*emit*2.5;
   o=vec4(tonemap(fogit(c,vW)),1.0); }
 </script>
 <script type="x-shader/x-vertex" id="grassVS">
@@ -186,6 +199,28 @@ void main(){ vec3 n=normalize(vN); float sh=shadowAt(vW,vec3(0,1,0));
   c+=a*uSunCol*0.55*sh*vT*pow(max(dot(-V,uSun),0.0),2.0);                  // sun shining through the blades
   c+=vCol*uGlowG*vT*2.5;
   o=vec4(tonemap(fogit(c,vW)),1.0); }
+</script>
+<script type="x-shader/x-vertex" id="partVS">
+// Weather and atmosphere: camera-facing specks in a box that wraps around the camera.
+uniform mat4 uVP; uniform vec3 uCamP, uRight, uUp, uVel; uniform float uTime, uBox, uSize, uStretch, uSwirl, uFlick;
+out vec2 vQ; out float vA; out vec3 vW;
+float hq(float n){ return fract(sin(n)*43758.5453); }
+void main(){
+  float i=float(gl_InstanceID);
+  vec3 p=vec3(hq(i*1.13),hq(i*2.71+1.0),hq(i*3.97+2.0))*uBox+uVel*uTime*(0.75+0.5*hq(i*5.3))
+        +uSwirl*vec3(sin(uTime*0.9+i),0.4*sin(uTime*0.6+i*0.7),cos(uTime*0.7+i*1.3));
+  p=mod(p-uCamP+uBox*0.5,uBox)-uBox*0.5+uCamP;
+  vec2 c=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.0-1.0;
+  vec3 ax=uStretch>0.0?vec3(0.0,1.0,0.0):uUp;
+  vW=p+uRight*c.x*uSize+ax*c.y*uSize*(1.0+uStretch); vQ=c;
+  vA=(0.55+0.45*hq(i*7.7))*(1.0-smoothstep(0.3,0.5,length(p-uCamP)/uBox))*mix(1.0,0.5+0.5*sin(uTime*7.0+i*3.1),uFlick);
+  gl_Position=uVP*vec4(vW,1.0);
+}
+</script>
+<script type="x-shader/x-fragment" id="partFS">
+in vec2 vQ; in float vA; in vec3 vW; out vec4 o; uniform vec3 uCol; uniform float uAlpha, uStretch;
+void main(){ float a=uStretch>0.0?(1.0-abs(vQ.x))*(1.0-vQ.y*vQ.y):1.0-smoothstep(0.3,1.0,length(vQ));
+  if(a<=0.0) discard; a*=vA*uAlpha; o=vec4(tonemap(fogit(uCol,vW))*a,a); }
 </script>
 <script type="x-shader/x-fragment" id="depthFS">
 void main(){}
@@ -717,7 +752,7 @@ function program(vsId, fsId, withCommon = true) {
   return {p, u};
 }
 const P = {obj: program('objVS', 'objFS'), depth: program('objVS', 'depthFS', false), water: program('waterVS', 'waterFS'),
-  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), grass: program('grassVS', 'grassFS'), blit: program('blitVS', 'blitFS', false), post: program('blitVS', 'postFS', false)};
+  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), grass: program('grassVS', 'grassFS'), part: program('partVS', 'partFS'), blit: program('blitVS', 'blitFS', false), post: program('blitVS', 'postFS', false)};
 
 function makeVAO(verts, inst) {
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -840,6 +875,27 @@ function build(seed, k = kind) {
 function route() { try { history.replaceState(null, '', '#' + kind + (style !== 4 ? '/' + STYLES[style] : '')); } catch (e) { /* the frame may refuse */ } }
 function setStyle(i) { style = i; document.querySelectorAll('#looks button').forEach(b => b.classList.toggle('on', +b.dataset.s === i)); route(); }
 // HD: grass per kind of world (density, blade height, glow); colours come from the world's own tufts
+const PARTS = {   // count, box, velocity, size, colour (linear, can glow), alpha, swirl, flicker, streak
+  snow: {n: 7000, box: 34, vel: [0.4, -1.3, 0.25], size: 0.045, col: [1.3, 1.35, 1.45], a: 0.9, swirl: 0.45},
+  city: {n: 9000, box: 28, vel: [0.6, -17, 0.2], size: 0.011, col: [0.7, 0.75, 0.95], a: 0.4, stretch: 24},
+  volcano: {n: 1800, box: 40, vel: [0.25, 1.2, 0.1], size: 0.05, col: [6, 1.6, 0.25], a: 1, swirl: 0.9, flick: 1},
+  desert: {n: 900, box: 30, vel: [1.6, 0.05, 0.45], size: 0.022, col: [1.4, 1.15, 0.85], a: 0.45, swirl: 0.3},
+  jungle: {n: 500, box: 24, vel: [0.1, 0.05, 0.1], size: 0.022, col: [1.7, 1.7, 1.2], a: 0.55, swirl: 0.35},
+  island: {n: 400, box: 24, vel: [0.3, 0.05, 0.1], size: 0.022, col: [1.7, 1.7, 1.3], a: 0.5, swirl: 0.35},
+  autumn: {n: 450, box: 30, vel: [0.5, -0.7, 0.2], size: 0.07, col: [0.9, 0.35, 0.08], a: 0.95, swirl: 0.7},
+  alien: {n: 1500, box: 32, vel: [0.05, 0.35, 0.05], size: 0.035, col: [0.6, 2.6, 2.9], a: 0.8, swirl: 0.5, flick: 0.6},
+};
+function drawParticles(view, vp, time, cam) {
+  const Q = PARTS[kind]; if (!Q) return;
+  const u = P.part.u; gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform3fv(u.uCamP, cam);
+  gl.uniform3f(u.uRight, view[0], view[4], view[8]); gl.uniform3f(u.uUp, view[1], view[5], view[9]);
+  gl.uniform3fv(u.uVel, Q.vel); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uBox, Q.box); gl.uniform1f(u.uSize, Q.size);
+  gl.uniform1f(u.uStretch, Q.stretch || 0); gl.uniform1f(u.uSwirl, Q.swirl || 0); gl.uniform1f(u.uFlick, Q.flick || 0);
+  gl.uniform3fv(u.uCol, Q.col); gl.uniform1f(u.uAlpha, Q.a);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.bindVertexArray(emptyVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Q.n);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+}
 const GRASS = {jungle: [1, 0.6], island: [1, 0.5], autumn: [0.85, 0.5], alien: [0.7, 0.55, 0.12], desert: [0, 0], snow: [0, 0], volcano: [0, 0], city: [0, 0]};
 function groundTexels(world) {
   // per cell: ground colour (square-root encoded) and how much grass grows there
@@ -898,7 +954,8 @@ function sunParams() {
 }
 function setCommon(u, sun, lightVP, cam) {
   gl.uniform3fv(u.uSun, sun.dir); gl.uniform3fv(u.uSunCol, sun.col); gl.uniform3fv(u.uZenith, sun.zen); gl.uniform3fv(u.uHorizon, sun.hor);
-  gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uFog, 1 / world.B.fog); gl.uniform1i(u.uStyle, style); if (u.uLightVP) gl.uniformMatrix4fv(u.uLightVP, false, lightVP);
+  gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uFog, 1 / world.B.fog); gl.uniform1i(u.uStyle, style);
+  if (u.uBiome) gl.uniform1i(u.uBiome, Object.keys(BIOMES).indexOf(kind)); if (u.uLightVP) gl.uniformMatrix4fv(u.uLightVP, false, lightVP);
   if (u.uShadow) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(u.uShadow, 1); }
   if (u.uH) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, heightTex); gl.uniform1i(u.uH, 2); }
   if (u.uGround) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, groundTex); gl.uniform1i(u.uGround, 4); }
@@ -957,6 +1014,7 @@ function render(fb, w, h, time) {
     gl.uniform3fv(wu.uShallow, lin(cols[0])); gl.uniform3fv(wu.uDeep, lin(cols[1]));
     gl.bindVertexArray(S.water.vao); for (const t of ts) { gl.uniform2f(wu.uTile, t[0], t[1]); gl.drawArrays(gl.TRIANGLES, 0, 6); }
   }
+  if (style === 4) { gl.useProgram(P.part.p); setCommon(P.part.u, sun, lightVP, cam); drawParticles(view, vp, time, cam); }
   gl.bindVertexArray(null);
   return {vp, proj, sun, cam, fwd: [fx, fz]};
 }
