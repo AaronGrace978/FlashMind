@@ -50,7 +50,7 @@ def _row(label, frames, cols):
 
 def visualize(models, out_dir: Path, ctx: int, device, seeds=(TEST_SEED0, TEST_SEED0 + 1), world="2d", res=64):
     """Writes dreams.png (still grid) and dreams.gif (animation) to out_dir."""
-    PLAN, plan_text = PLANS[world]
+    PLAN, plan_text = PLANS["3d" if world == "godot" else world]
     models = [m for m in models if m.name != "copy-last"]
     cols = [0, 4, 9, 14, 19, 24, 29, 34, 39]
     blocks, gif_frames = [], []

@@ -73,6 +73,11 @@ def probe(frame: np.ndarray, truth: World3D, extras=()):
 
 
 def _world(seed, test):
+    """The test world again; Godot-recorded test sets are re-created in Godot."""
+    kind = str(test.get("world", "3d"))
+    if kind == "godot":
+        from .godot_env import GodotWorld
+        return GodotWorld(int(seed), res=test["frames"].shape[2])
     return World3D(int(seed), res=test["frames"].shape[2])
 
 

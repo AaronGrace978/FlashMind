@@ -15,6 +15,7 @@ The first target is not "recreate Genie". It is:
 |---|---|---|
 | **World3D simulator** | `flashmind/sim3d.py` | First-person 3D version: perspective ground with sun-tinted haze, **ray-traced soft shadows** (a ray from every ground patch to the sun through each tree crown and trunk, baked per world), lit crowns, trunks and faceted gems, lakes that reflect the sky and glint, clouds and lit mountains, 2x supersampling. Same rules: lakes and trunks block, gems vanish, the map wraps. Actions: stay, forward, back, turn left, turn right (16 headings). Renders 64 or 128 px. |
 | **3D gates** | `flashmind/gates3d.py` | Same four gates against exact poses. The probe renders the true pose, every pose within two moves, and the obvious wrong answers ("never moved", "other action") and asks which one the generated frame matches. Adds `look_back@N`: turn round and back, the real memory test in 3D. |
+| **Godot 4 backend** | `godot/`, `flashmind/godot_env.py` | The same first-person world as a real Godot 4 scene: low-poly pines, glowing crystals, reflecting lakes, snowy ranges, real-time soft shadows. Same rules and actions as World3D, served to Python over TCP (`--world godot`); playable with a debug HUD. See [`godot/README.md`](godot/README.md). |
 | **DinoWorld simulator** | `flashmind/sim.py` | Ground truth. A fresh procedural world per seed: water blocks movement, tree canopies hide Dino (occlusion), gems vanish when collected (persistent state), the map wraps (revisits). Exact state is always known. |
 | **Data** | `flashmind/data.py` | Records frames, actions and exact state. A sticky random player that sometimes retraces its steps, so revisits are in the data. Splits are by **world seed**, never by frame. |
 | **Copy-last baseline** | `flashmind/models/baselines.py` | Repeats the last frame. Anything that can't beat it is ignoring dynamics. |
@@ -46,7 +47,12 @@ python -m flashmind.cli all --world 3d --quick              # the 3D world, smok
 python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real 3D run on an A100
 ```
 
-Options: `--world 2d|3d`, `--preset quick|full|a100`, `--res 64|128` (128 is 3D only), `--data`, `--runs` (default `data/<world>`, `runs/<world>`).
+```bash
+scripts/godot_server.sh 7777 &                              # Godot 4.3+ renders the world (xvfb on headless boxes)
+python -m flashmind.cli all --world godot --preset a100 --res 128
+```
+
+Options: `--world 2d|3d|godot`, `--preset quick|full|a100`, `--res 64|128` (128 is 3D/Godot only), `--data`, `--runs` (default `data/<world>`, `runs/<world>`).
 Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
 `all` skips stages whose output exists (`--fresh` redoes them) and training resumes from a checkpoint saved every 5 minutes, so after a Colab disconnect you just run it again.
 `latent-gru-shuffled` is the control experiment: the same core trained with actions scrambled between sequences. A model that follows the controls must beat it.

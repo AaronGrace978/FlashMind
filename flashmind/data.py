@@ -1,4 +1,4 @@
-"""Record episodes (frames, actions, exact state), split by world seed. Works for the 2D and 3D worlds."""
+"""Record episodes (frames, actions, exact state), split by world seed. Works for the 2D, 3D and Godot worlds."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,8 @@ import numpy as np
 from .sim import RES, DinoWorld, StickyPolicy
 
 TRAIN_SEED0, VAL_SEED0, TEST_SEED0 = 0, 1_000_000, 2_000_000
-WORLDS = ("2d", "3d")
+WORLDS = ("2d", "3d", "godot")
+FIRST_PERSON = ("3d", "godot")    # worlds with the World3D rules (scored by gates3d)
 
 
 def make_world(kind: str, seed: int, res: int = RES):
@@ -21,6 +22,9 @@ def make_world(kind: str, seed: int, res: int = RES):
     if kind == "3d":
         from .sim3d import World3D
         return World3D(seed, res=res)
+    if kind == "godot":
+        from .godot_env import GodotWorld
+        return GodotWorld(seed, res=res)
     raise ValueError(f"unknown world {kind!r}, expected one of {WORLDS}")
 
 
@@ -60,6 +64,7 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
         "actions": np.stack([e[1] for e in eps]),
         "states": np.stack([e[2] for e in eps]),
         "seeds": np.array(seeds),
+        "world": np.array(world),
     }
 
 

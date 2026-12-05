@@ -1,5 +1,5 @@
 """python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,visualize,all}
-       [--world 2d|3d] [--preset quick|full|a100] [--res 64|128]
+       [--world 2d|3d|godot] [--preset quick|full|a100] [--res 64|128]
 
 `all` skips any stage whose output already exists (use --fresh to redo), and training
 resumes from its last checkpoint, so re-running after a Colab disconnect continues.
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .data import TEST_SEED0, WORLDS, load, make_splits, record
+from .data import FIRST_PERSON, TEST_SEED0, WORLDS, load, make_splits, record
 from .models import CopyLast, DiffusionWorldModel, LatentGRUWorldModel, VAE
 from .models.diffusion import UNet
 from .models.latent_gru import LatentGRUCore
@@ -33,7 +33,7 @@ def device():
 
 
 def gates_for(world: str):
-    if world == "3d":
+    if world in FIRST_PERSON:
         from . import gates3d as g
     else:
         from . import gates as g
@@ -120,7 +120,7 @@ def main():
     p.add_argument("--world", choices=WORLDS, default="2d")
     p.add_argument("--preset", choices=list(PRESETS), default="full")
     p.add_argument("--quick", action="store_true", help="same as --preset quick")
-    p.add_argument("--res", type=int, default=64, help="frame size; the 3D world also renders 128")
+    p.add_argument("--res", type=int, default=64, help="frame size; the 3D and Godot worlds also render 128")
     p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
     p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
