@@ -48,15 +48,16 @@ def main():
            "the recorded data is reused and training resumes from its last checkpoint.\n\n"
            "Colab has no screen, so Godot draws on a virtual one. Colab's GPU is kept for training, and Godot "
            "renders on the CPU. That makes recording the slow part, so the notebook measures its speed first and "
-           "records as many worlds as fit in `RECORD_MINUTES`. If Godot cannot start at all, the notebook says so "
-           "loudly and trains on the built-in Python 3D world instead, so the run still finishes."),
+           "records as many worlds as fit in `RECORD_MINUTES`. If Godot cannot start, the notebook stops and prints "
+           "Godot's errors (set `ALLOW_FALLBACK = True` to train on the built-in Python 3D world instead)."),
         code("# 'auto' picks for the GPU you get: A100 -> 128 px, long training; T4 and others -> 64 px, shorter\n"
              "RES = 'auto'            # or 64 / 128\n"
              "PRESET = 'auto'         # or 'quick' (minutes, checks it runs), 'full' (T4-sized) or 'a100'\n"
              "TRAIN_WORLDS = 1500     # at most this many training worlds (96 steps each) ...\n"
              "RECORD_MINUTES = 'auto' # ... and at most this long recording them (auto: 75 on A100, 45 otherwise)\n"
              "VAL_WORLDS = 64         # held-out worlds for scoring\n"
-             "FULL_GATES = True       # also run the probe gates (control, position, round trips) against Godot"),
+             "FULL_GATES = True       # also run the probe gates (control, position, round trips) against Godot\n"
+             "ALLOW_FALLBACK = False  # if Godot cannot start: False stops with the error, True trains on the Python 3D world"),
         code("import base64, io, os, tarfile\n"
              f"CODE = '{payload}'\n"
              "os.makedirs('/content/FlashMind', exist_ok=True)\n"
@@ -148,11 +149,15 @@ def main():
              "    print(f'Godot is serving frames with the {RENDERER} renderer')\n"
              "    Image.fromarray(np.kron(frame, np.ones((3, 3, 1), np.uint8))).save('/content/first_frame.png')\n"
              "    display(Img('/content/first_frame.png'))\n"
+             "elif ALLOW_FALLBACK:\n"
+             "    stop_godot()\n"
+             "    display(Markdown('## ⚠️ Godot could not start: continuing with the built-in Python 3D world\\n'\n"
+             "                     '(ball-shaped trees, simpler look). The errors are printed above.'))\n"
              "else:\n"
              "    stop_godot()\n"
-             "    display(Markdown('## ⚠️ Godot could not start on this machine\\n'\n"
-             "                     'The run continues with the **built-in Python 3D world** (same rules, simpler look), '\n"
-             "                     'so you still get trained models. The errors are printed above.'))"),
+             "    raise RuntimeError('Godot could not start, so the run stops here instead of training on the wrong world. '\n"
+             "                       'Copy the error text printed above and send it over. '\n"
+             "                       '(Set ALLOW_FALLBACK = True in the settings cell to train on the Python 3D world instead.)')"),
         md("## A walk through a held-out world\n\nRendered by the engine, before any training."),
         code("from flashmind.viz import world_tour\n"
              "from pathlib import Path\n"
