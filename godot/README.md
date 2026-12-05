@@ -1,6 +1,6 @@
 # FlashMind · Godot 4 backend
 
-[![Open the Godot notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/claude/godot4-backend/notebooks/flashmind_godot_colab.ipynb) &nbsp;**Train on Godot frames in Colab** (A100), from a dataset you record with Godot.
+[![Open the Godot notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/godot4/notebooks/flashmind_godot_colab.ipynb) &nbsp;**Train on Godot frames in Colab** (A100), from a dataset you record with Godot.
 
 ![Design concept: the Godot world on the left, ground truth vs the model's dream and the gates on the right](docs/concept.webp)
 

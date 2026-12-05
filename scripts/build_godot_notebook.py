@@ -13,7 +13,7 @@ from pathlib import Path
 import nbformat
 
 ROOT = Path(__file__).resolve().parents[1]
-BRANCH = "claude/godot4-backend"
+BRANCH = "godot4"
 
 
 def main():
