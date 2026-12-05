@@ -31,7 +31,9 @@ def main():
            "(4,000 worlds, bf16); `'full'` is the smaller T4-sized run.\n"
            "* `RES`: `64` or `128` (3D only). 128 shows four times the detail and costs roughly four times as much.\n"
            "* `SAVE_TO_DRIVE`: keeps checkpoints and results in Google Drive (the training data is rebuilt locally). "
-           "If Colab disconnects, **Run all** again: finished stages are skipped and training resumes from its last checkpoint."),
+           "If Colab disconnects, **Run all** again: finished stages are skipped and training resumes from its last checkpoint. "
+           "When Google asks for permission, tick **every** box. If Drive won't mount, the notebook carries on without it "
+           "and offers the results as a download at the end."),
         code("WORLD = '3d'          # '3d' or '2d'\n"
              "PRESET = 'a100'       # 'quick', 'full' or 'a100'\n"
              "RES = 64              # 64 or 128 (128: 3D only)\n"
@@ -46,9 +48,17 @@ def main():
              "!python -m pytest -q"),
         code("ROOT = '/content'\n"
              "if SAVE_TO_DRIVE:\n"
-             "    from google.colab import drive\n"
-             "    drive.mount('/content/drive')\n"
-             "    ROOT = '/content/drive/MyDrive/FlashMind'\n"
+             "    # Drive never stops the run: if it won't mount, everything is kept on this machine instead\n"
+             "    try:\n"
+             "        if not os.path.ismount('/content/drive'):     # already mounted from the sidebar? use it\n"
+             "            from google.colab import drive\n"
+             "            drive.mount('/content/drive')\n"
+             "        ROOT = '/content/drive/MyDrive/FlashMind'\n"
+             "    except Exception as e:\n"
+             "        print(f'Google Drive did not mount ({e}).\\n'\n"
+             "              'Carrying on WITHOUT Drive: results are kept on this Colab machine and offered as a download at the end.\\n'\n"
+             "              'If Colab disconnects before then, progress is lost. To use Drive next time: click the folder icon on the left,\\n'\n"
+             "              'then the Drive icon, allow every permission, and run all again.')\n"
              "TAG = f'{WORLD}_{RES}_{PRESET}'\n"
              "# data stays on the Colab disk (it is rebuilt in minutes and can reach ~19 GB at 128 px);\n"
              "# checkpoints and results go to Drive\n"
@@ -68,6 +78,13 @@ def main():
         code("display(Markdown(open(f'{RUNS}/results.md').read()))"),
         md("## What the models imagine\n\nTop row: the real world. Below it: each model's dream from the same key presses."),
         code("display(Img(f'{RUNS}/dreams.png'))\ndisplay(Img(f'{RUNS}/dreams.gif'))"),
+        md("## Keep the results\n\nZips the checkpoints and results. Without Drive, the zip is downloaded to your computer."),
+        code("import shutil\n"
+             "zip_path = shutil.make_archive(f'/content/flashmind_{TAG}', 'zip', RUNS)\n"
+             "print('saved', zip_path)\n"
+             "if not RUNS.startswith('/content/drive'):\n"
+             "    from google.colab import files\n"
+             "    files.download(zip_path)"),
     ]
     nb.metadata = {"accelerator": "GPU", "colab": {"gpuType": "A100", "machine_shape": "hm"},
                    "kernelspec": {"name": "python3", "display_name": "Python 3"}}
