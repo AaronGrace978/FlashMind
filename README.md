@@ -36,12 +36,18 @@ Every world is generated from a seed: jungle rivers, desert dunes and mesas, a n
 snowy pine forests, lava fields, autumn hills, an alien planet of glowing crystals and mushrooms, and tropical islands.
 Shadow-mapped sun, fog, a sky with stars, and water, ice, lava or goo that reflect it.
 
+Every world comes in four looks: **natural**, **cel-shaded** (hard light bands, ink outlines), **paper** (folded card,
+wobbly pencil lines, cut-out shadows between layers) and **comic ink** (heavy outlines, hatching in the shadows).
+Stylised looks are not just pretty: flat colour and clean edges are far easier for a small world model to learn.
+
+<p align="center"><img src="docs/looks.png" alt="The same jungle and snow worlds in natural, cel-shaded, paper and comic-ink looks" width="100%"></p>
+
 ```bash
 python -m http.server -d web 8000    # then open http://localhost:8000/world.html
 ```
 
 Arrow keys or WASD to move, or press **Wander**. **Model's-eye view** shows the small frame a model would see.
-Add `#city`, `#desert`, `#alien` … to the URL to jump straight to a world.
+Add `#city`, `#desert`, `#alien` … to the URL to jump straight to a world, and `/cel`, `/paper` or `/comic` for a look (`#snow/paper`).
 
 The training worlds are the same idea in pure numpy, so they run anywhere and know the exact ground truth:
 
@@ -143,7 +149,7 @@ Each step has to earn its place with an ablation on the gates.
 - [x] Harness, baselines, cheap core vs diffusion
 - [x] Action-shuffled baseline; A100 notebook with resumable training
 - [x] World3D: first-person worlds with exact poses and look-back memory
-- [x] FlashMind Worlds: eight WebGL2 biomes
+- [x] FlashMind Worlds: eight WebGL2 biomes in four looks (natural, cel, paper, comic ink)
 - [ ] Full A100 comparison across several seeds
 - [ ] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
 - [ ] Dream mode: export a trained model to ONNX and play it in the browser next to the real world

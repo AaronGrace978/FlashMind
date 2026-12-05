@@ -26,6 +26,7 @@ h1{font:600 clamp(24px,3vw,34px)/1.05 "Space Grotesk",Inter,sans-serif;margin:0 
 .msg.on{opacity:1}
 .kinds{display:flex;gap:8px;overflow-x:auto;padding:14px 0 2px;scrollbar-width:thin}
 .kinds button{flex:none}
+.looks{padding-top:6px;align-items:center}.looks .lab{color:var(--mute);font-size:14px;margin-right:4px}
 .deck{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,260px);gap:16px;margin-top:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
 .keys{display:grid;grid-template-columns:repeat(3,52px);gap:6px;justify-content:start}
@@ -47,7 +48,7 @@ input[type=range]{accent-color:var(--acc);width:min(220px,100%)}
 <body>
 <div class="wrap">
   <h1>FlashMind Worlds</h1>
-  <p class="sub">Eight kinds of WebGL2 world with real-time shadows, every one endless by seed. You move with the same five actions the world models learn: forward, back, turn left, turn right, stay.</p>
+  <p class="sub">Eight kinds of WebGL2 world in four looks (natural, cel-shaded, paper and comic ink), every one endless by seed. You move with the same five actions the world models learn: forward, back, turn left, turn right, stay.</p>
   <div class="screen" id="screen">
     <canvas id="c" tabindex="0" aria-label="3D world view. Use W A S D or the arrow keys."></canvas>
     <div class="tag" id="tag">Loading world…</div>
@@ -55,6 +56,8 @@ input[type=range]{accent-color:var(--acc);width:min(220px,100%)}
     <div class="msg" id="msg"></div>
   </div>
   <div class="kinds" id="kinds" role="group" aria-label="Kind of world"></div>
+  <div class="kinds looks" id="looks" role="group" aria-label="Look"><span class="lab">Look</span>
+    <button data-s="0">Natural</button><button data-s="1">Cel-shaded</button><button data-s="2">Paper</button><button data-s="3">Comic ink</button></div>
   <div class="deck">
     <div class="card">
       <div class="keys" aria-label="Movement">
@@ -84,7 +87,7 @@ input[type=range]{accent-color:var(--acc);width:min(220px,100%)}
 
 <script type="x-shader/x-fragment" id="common">
 precision highp float; precision highp sampler2DShadow;
-uniform vec3 uSun, uSunCol, uZenith, uHorizon, uCam; uniform float uFog;
+uniform vec3 uSun, uSunCol, uZenith, uHorizon, uCam; uniform float uFog; uniform int uStyle;  // 0 natural, 1 cel, 2 paper, 3 comic ink
 uniform sampler2DShadow uShadow; uniform mat4 uLightVP;
 vec3 sky(vec3 d){ float t=max(d.y,0.0); vec3 c=mix(uHorizon,uZenith,pow(t,0.42));
   float s=max(dot(d,uSun),0.0); c+=uSunCol*(pow(s,5.0)*0.22+pow(s,48.0)*0.6); if(s>0.9993) c+=uSunCol*4.0; return c; }
@@ -92,10 +95,18 @@ float shadowAt(vec3 w, vec3 n){ vec4 p=uLightVP*vec4(w+n*0.12,1.0); vec3 q=p.xyz
   if(q.x<0.0||q.x>1.0||q.y<0.0||q.y>1.0||q.z>1.0) return 1.0; float s=0.0; vec2 ts=vec2(1.0/2048.0);
   for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) s+=texture(uShadow,vec3(q.xy+vec2(i,j)*ts*1.5,q.z-0.0012)); return s/9.0; }
 vec3 light(vec3 a, vec3 n, vec3 w, float sh){ float d=max(dot(n,uSun),0.0)*sh;
-  vec3 amb=mix(uHorizon*0.38,uZenith*0.62,n.y*0.5+0.5); return a*(amb+uSunCol*d*1.35); }
+  vec3 amb=mix(uHorizon*0.38,uZenith*0.62,n.y*0.5+0.5);
+  if(uStyle==1||uStyle==3){ float t=smoothstep(0.05,0.11,d)*0.78+smoothstep(0.6,0.66,d)*0.22; return a*(amb*0.95+uSunCol*t*1.3); }
+  if(uStyle==2){ float wd=clamp(dot(n,uSun)*0.5+0.5,0.0,1.0)*mix(0.5,1.0,sh); float t=mix(floor(wd*3.0+0.5)/3.0,wd,0.4);
+    return a*(amb*0.85+uSunCol*t*1.05); }
+  return a*(amb+uSunCol*d*1.35); }
 vec3 fogit(vec3 c, vec3 w){ vec3 v=w-uCam; float f=1.0-exp(-pow(length(v)*uFog,1.7));
   return mix(c,sky(normalize(vec3(v.x,0.03,v.z))),clamp(f,0.0,1.0)); }
-vec3 tonemap(vec3 c){ c=(c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14); return pow(clamp(c,0.0,1.0),vec3(1.0/2.2)); }
+vec3 tonemap(vec3 c){ c=(c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14); c=pow(clamp(c,0.0,1.0),vec3(1.0/2.2));
+  float l=dot(c,vec3(0.299,0.587,0.114));
+  if(uStyle==1||uStyle==3) c=clamp(mix(vec3(l),c,1.35),0.0,1.0);                       // punchy cartoon colour
+  if(uStyle==2) c=mix(c,vec3(1.0,0.97,0.9),0.1)*vec3(1.0,0.98,0.94)+0.03;  // card stock: soft, warm, never pure black
+  return c; }
 </script>
 
 <script type="x-shader/x-vertex" id="objVS">
@@ -161,12 +172,56 @@ void main(){ vec4 p=uInv*vec4(vN,1.0,1.0); vec3 d=normalize(p.xyz/p.w); vec3 c=s
 in vec3 vW; in vec3 vC; in float vG; out vec4 o; uniform vec3 uPeak; uniform float uPeakLine, uPeakGlow;
 void main(){ vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,-vW)<0.0) n=-n;
   float top=smoothstep(uPeakLine,uPeakLine+30.0,vW.y); vec3 a=mix(vC,uPeak,top);
-  vec3 c=a*(mix(uHorizon*0.45,uZenith*0.6,n.y*0.5+0.5)+uSunCol*max(dot(n,uSun),0.0)*1.1);
+  float md=max(dot(n,uSun),0.0); if(uStyle!=0) md=smoothstep(0.08,0.16,md)*0.85;
+  vec3 c=a*(mix(uHorizon*0.45,uZenith*0.6,n.y*0.5+0.5)+uSunCol*md*1.1);
   float h=clamp(vW.y/240.0,0.0,1.0); c=mix(c,sky(normalize(vec3(vW.x,0.02,vW.z))),0.62-0.3*h);
   c+=uPeak*top*uPeakGlow+vC*vG*3.0; o=vec4(tonemap(c),1.0); }
 </script>
 <script type="x-shader/x-vertex" id="blitVS">
 out vec2 vU; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vU=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }
+</script>
+<script type="x-shader/x-fragment" id="postFS">
+// Cel: ink outlines from depth. Paper: wobbly pencil lines, cut-out shadows between layers, card grain.
+precision highp float; in vec2 vU; out vec4 o;
+uniform sampler2D uC; uniform highp sampler2D uD; uniform int uStyle; uniform vec2 uPx; uniform float uLine, uTime, uFog;
+const float NEAR=0.1, FAR=1800.0;
+float Z(vec2 p){ float z=texture(uD,p).r*2.0-1.0; return 2.0*NEAR*FAR/(FAR+NEAR-z*(FAR-NEAR)); }
+float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+1.0),f.x),f.y); }
+float fade(float z){ return exp(-pow(z*uFog*1.1,1.7)); }
+float edge(vec2 u, float w, float far){
+  vec2 dx=vec2(uPx.x*w,0.0), dy=vec2(0.0,uPx.y*w);
+  float z0=Z(u), zl=Z(u-dx), zr=Z(u+dx), zd=Z(u-dy), zu=Z(u+dy), zmin=min(z0,min(min(zl,zr),min(zd,zu)));
+  float jump=max(max(abs(zl-z0),abs(zr-z0)),max(abs(zd-z0),abs(zu-z0)))/zmin;          // silhouettes
+  float lap=abs(z0/zl+z0/zr+z0/zd+z0/zu-4.0);                                           // creases: 1/z is flat on planes
+  return max(smoothstep(0.06,0.14,jump),smoothstep(0.01,0.03,lap))*fade(zmin*far);
+}
+void main(){
+  vec2 u=vU; vec3 c=texture(uC,u).rgb;
+  if(uStyle==1){
+    float e=edge(u,uLine,1.0);
+    c=mix(c,c*0.1,e*0.95);
+  } else if(uStyle==3){
+    // comic ink: heavy outlines, hatching in shadow, cross-hatching in deep shadow, fading with distance
+    float z0=Z(u), e=max(edge(u,uLine,0.8),edge(u,uLine*2.0,1.2)*0.85);
+    float l=dot(c,vec3(0.299,0.587,0.114)), near=fade(z0*0.9), px=uLine*1.6;
+    float h1=step(0.5,fract((gl_FragCoord.x+gl_FragCoord.y)/(px*3.0)))*(1.0-smoothstep(0.26,0.34,l));
+    float h2=step(0.5,fract((gl_FragCoord.x-gl_FragCoord.y)/(px*3.0)))*(1.0-smoothstep(0.12,0.18,l));
+    float ink=max(e,max(h1,h2)*0.55*near);
+    c=mix(c,vec3(0.06,0.05,0.07),ink);
+  } else {
+    float boil=floor(uTime*4.0);                                                         // lines redrawn 4x a second
+    vec2 wob=(vec2(vn(gl_FragCoord.xy*0.02+boil*7.1),vn(gl_FragCoord.yx*0.02-boil*3.3))-0.5)*uPx*uLine*1.2;
+    float e=edge(u+wob,uLine*0.85,1.7);
+    vec2 off=vec2(-uPx.x,uPx.y)*uLine*5.0; float z0=Z(u), zs=Z(u+off);
+    c*=1.0-0.3*smoothstep(0.05,0.12,(z0-zs)/z0)*fade(zs*1.4);                                  // the layer above lifts off the page
+    c=mix(c,c*0.4+vec3(0.09,0.06,0.04),e*0.75);
+    c*=0.965+0.045*vn(gl_FragCoord.xy*0.7)+0.02*h21(gl_FragCoord.xy);                    // card grain
+    vec2 v=u-0.5; c*=1.0-0.25*dot(v,v);
+  }
+  o=vec4(c,1.0);
+}
 </script>
 <script type="x-shader/x-fragment" id="blitFS">
 precision highp float; in vec2 vU; out vec4 o; uniform sampler2D uT; void main(){ o=texture(uT,vU); }
@@ -588,7 +643,7 @@ function program(vsId, fsId, withCommon = true) {
   return {p, u};
 }
 const P = {obj: program('objVS', 'objFS'), depth: program('objVS', 'depthFS', false), water: program('waterVS', 'waterFS'),
-  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), blit: program('blitVS', 'blitFS', false)};
+  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), blit: program('blitVS', 'blitFS', false), post: program('blitVS', 'postFS', false)};
 
 function makeVAO(verts, inst) {
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -652,6 +707,28 @@ const eyeDepth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, e
 const eyeFB = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, eyeFB);
 gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, eyeTex, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, eyeDepth);
 gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+// offscreen targets for the stylised looks: 4x MSAA, resolved to colour and depth textures the post pass reads
+const targets = new Map();
+function tex2d(fmt, w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  return t;
+}
+function target(w, h) {
+  const key = w + 'x' + h; if (targets.has(key)) return targets.get(key);
+  for (const [k, t] of targets) if (t.w !== EYE_RES) {                       // the canvas was resized: drop the old size
+    gl.deleteFramebuffer(t.ms); gl.deleteFramebuffer(t.rs); t.rb.forEach(r => gl.deleteRenderbuffer(r)); gl.deleteTexture(t.color); gl.deleteTexture(t.depth); targets.delete(k);
+  }
+  const n = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)), rb = [gl.createRenderbuffer(), gl.createRenderbuffer()];
+  gl.bindRenderbuffer(gl.RENDERBUFFER, rb[0]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA8, w, h);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, rb[1]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, w, h);
+  const ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb[0]); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb[1]);
+  const color = tex2d(gl.RGBA8, w, h), depth = tex2d(gl.DEPTH_COMPONENT24, w, h), rs = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, rs);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const t = {w, h, ms, rs, rb, color, depth}; targets.set(key, t); return t;
+}
 const heightTex = gl.createTexture();
 const emptyVAO = gl.createVertexArray();
 // constant per-instance values for meshes drawn once (terrain, city, mountains)
@@ -682,8 +759,10 @@ function build(seed, k = kind) {
   disp = {x, z, a: state.heading / HEADINGS * 6.283};
   blocked = 0; collect(); hud();
   document.querySelectorAll('#kinds button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
-  try { history.replaceState(null, '', '#' + k); } catch (e) { /* the frame may refuse */ }
+  route();
 }
+function route() { try { history.replaceState(null, '', '#' + kind + (style ? '/' + STYLES[style] : '')); } catch (e) { /* the frame may refuse */ } }
+function setStyle(i) { style = i; document.querySelectorAll('#looks button').forEach(b => b.classList.toggle('on', +b.dataset.s === i)); route(); }
 const gemList = () => world.gems.filter((_, i) => !world.collected[i]).map(p => [p[0], p[1] + 1.1, p[2], 1, 0]);
 function isBlocked(x, z) {
   if (world.B.liquid !== 'none' && world.heightAt(x, z) < WATER + 0.15) return true;
@@ -716,7 +795,7 @@ function sunParams() {
 }
 function setCommon(u, sun, lightVP, cam) {
   gl.uniform3fv(u.uSun, sun.dir); gl.uniform3fv(u.uSunCol, sun.col); gl.uniform3fv(u.uZenith, sun.zen); gl.uniform3fv(u.uHorizon, sun.hor);
-  gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uFog, 1 / world.B.fog); if (u.uLightVP) gl.uniformMatrix4fv(u.uLightVP, false, lightVP);
+  gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uFog, 1 / world.B.fog); gl.uniform1i(u.uStyle, style); if (u.uLightVP) gl.uniformMatrix4fv(u.uLightVP, false, lightVP);
   if (u.uShadow) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(u.uShadow, 1); }
 }
 function tiles(cx, cz, reach) {
@@ -772,6 +851,23 @@ function render(fb, w, h, time) {
   gl.bindVertexArray(null);
 }
 
+const STYLES = ['natural', 'cel', 'paper', 'comic'];
+let style = 0;
+function renderStyled(fb, w, h, time) {
+  if (!style) return render(fb, w, h, time);
+  const t = target(w, h);
+  render(t.ms, w, h, time);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.rs);
+  gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST);
+  const u = P.post.u; gl.useProgram(P.post.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.color); gl.uniform1i(u.uC, 0);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t.depth); gl.uniform1i(u.uD, 3);
+  gl.uniform1i(u.uStyle, style); gl.uniform2f(u.uPx, 1 / w, 1 / h); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uFog, 1 / world.B.fog);
+  gl.uniform1f(u.uLine, Math.max(1, h / [0, 470, 640, 420][style]));
+  gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST); gl.bindVertexArray(null);
+}
+
 // ---------- loop ----------
 let last = performance.now(), frames = 0, fpsT = last;
 function resize() {
@@ -783,9 +879,9 @@ function frame(now) {
   const ta = state.heading / HEADINGS * 6.283, da = ((ta - disp.a) % 6.283 + 9.425) % 6.283 - 3.1416; disp.a += da * k;
   disp.x += wrapD(state.x - disp.x) * k; disp.z += wrapD(state.z - disp.z) * k; disp.x = (disp.x + W) % W; disp.z = (disp.z + W) % W;
   resize(); const time = (now - t0) / 1000;
-  render(null, canvas.width, canvas.height, time);
+  renderStyled(null, canvas.width, canvas.height, time);
   if (eyeOn) {
-    render(eyeFB, EYE_RES, EYE_RES, time);
+    renderStyled(eyeFB, EYE_RES, EYE_RES, time);
     const s = Math.round(Math.min(canvas.width, canvas.height) * 0.36);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(canvas.width - s - Math.round(s * 0.06), Math.round(s * 0.22), s, s);
     gl.disable(gl.DEPTH_TEST); gl.useProgram(P.blit.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, eyeTex); gl.uniform1i(P.blit.u.uT, 0);
@@ -819,7 +915,8 @@ document.querySelectorAll('[data-a]').forEach(b => {
 });
 addEventListener('blur', release);
 $('go').onclick = () => build(Math.max(0, Math.floor(+$('seed').value || 0)));
-$('rnd').onclick = () => { $('seed').value = Math.floor(Math.random() * 100000); const ks = Object.keys(BIOMES); build(+$('seed').value, ks[Math.floor(Math.random() * ks.length)]); };
+$('rnd').onclick = () => { $('seed').value = Math.floor(Math.random() * 100000); const ks = Object.keys(BIOMES); setStyle(Math.floor(Math.random() * STYLES.length)); build(+$('seed').value, ks[Math.floor(Math.random() * ks.length)]); };
+$('looks').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setStyle(+b.dataset.s); });
 $('sun').oninput = e => { sunEl = +e.target.value; };
 $('scale').oninput = e => { renderScale = +e.target.value; };
 $('eye').onclick = () => { eyeOn = !eyeOn; $('eye').classList.toggle('on', eyeOn); $('eyeTag').hidden = !eyeOn; };
@@ -831,9 +928,10 @@ $('wander').onclick = () => {
   $('wander').classList.add('on');
   wanderT = setInterval(() => { if (Math.random() > 0.8) wa = Math.floor(Math.random() * 5); act(wa); }, 160);
 };
-addEventListener('hashchange', () => { const k = location.hash.slice(1); if (BIOMES[k] && k !== kind) build(world.seed, k); });
+const parseHash = () => { const [k, s] = location.hash.slice(1).split('/'); return [BIOMES[k] ? k : null, Math.max(0, STYLES.indexOf(s))]; };
+addEventListener('hashchange', () => { const [k, s] = parseHash(); if (s !== style) setStyle(s); if (k && k !== kind) build(world.seed, k); });
 
-try { const k = location.hash.slice(1); build(7, BIOMES[k] ? k : 'jungle'); requestAnimationFrame(frame); }
+try { const [k, s] = parseHash(); style = s; build(7, k || 'jungle'); setStyle(s); requestAnimationFrame(frame); }
 catch (err) { $('screen').innerHTML = '<div class="err"></div>'; $('screen').firstChild.textContent = 'The world could not start: ' + err.message; }
 }
 </script>
