@@ -33,7 +33,7 @@ def device():
 
 
 def gates_for(world: str):
-    if world == "3d":
+    if world == "3d" or world.startswith("webgl"):
         from . import gates3d as g
     else:
         from . import gates as g
@@ -116,7 +116,7 @@ def results_table(results: dict, meta: str) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["data", "train-vae", "train-core", "train-core-shuffled",
-                                       "train-diffusion", "evaluate", "visualize", "all"])
+                                       "train-diffusion", "evaluate", "visualize", "tour", "all"])
     p.add_argument("--world", choices=WORLDS, default="2d")
     p.add_argument("--preset", choices=list(PRESETS), default="full")
     p.add_argument("--quick", action="store_true", help="same as --preset quick")
@@ -124,7 +124,13 @@ def main():
     p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
     p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
+    p.add_argument("--look", default="hd", help="webgl only: hd, lowpoly, cel, paper or comic")
+    p.add_argument("--biomes", default="all", help="webgl only: all, or a list such as jungle,snow,city")
     args = p.parse_args()
+    if args.world == "webgl":
+        from .webworld import parse, world_id
+        args.world = world_id(args.look, args.biomes)
+        parse(args.world)                                       # fail early on a typo
     preset = "quick" if args.quick else args.preset
     cfg = PRESETS[preset]
     dev = device()
@@ -132,12 +138,18 @@ def main():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
         torch.backends.cudnn.benchmark = True
-    data_dir = args.data or Path("data") / args.world
-    runs = args.runs or Path("runs") / args.world
+    tag = args.world.replace(":", "_").replace(",", "-")
+    data_dir = args.data or Path("data") / tag
+    runs = args.runs or Path("runs") / tag
     runs.mkdir(parents=True, exist_ok=True)
     gpu = torch.cuda.get_device_name() if dev.type == "cuda" else "cpu"
     print(f"device: {gpu}  world: {args.world}  res: {args.res}  preset: {preset}", flush=True)
     cmd = args.command
+    if cmd == "tour":
+        from .viz import world_tour
+        for path in world_tour(runs, world=args.world, res=128 if args.world != "2d" else 64):
+            print(f"wrote {path}")
+        return
     run_all = cmd == "all"
 
     def todo(stage: str, path: Path) -> bool:

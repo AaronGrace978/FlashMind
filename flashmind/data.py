@@ -1,6 +1,7 @@
 """Record episodes (frames, actions, exact state), split by world seed. Works for the 2D and 3D worlds."""
 from __future__ import annotations
 
+import multiprocessing as mp
 import os
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -10,7 +11,7 @@ import numpy as np
 from .sim import RES, DinoWorld, StickyPolicy
 
 TRAIN_SEED0, VAL_SEED0, TEST_SEED0 = 0, 1_000_000, 2_000_000
-WORLDS = ("2d", "3d")
+WORLDS = ("2d", "3d", "webgl")   # webgl ids carry a look and biomes: webgl:<look>:<biomes>
 
 
 def make_world(kind: str, seed: int, res: int = RES):
@@ -21,6 +22,10 @@ def make_world(kind: str, seed: int, res: int = RES):
     if kind == "3d":
         from .sim3d import World3D
         return World3D(seed, res=res)
+    if kind.startswith("webgl"):
+        from .webworld import WebWorld, parse
+        look, biomes = parse(kind)
+        return WebWorld(seed, res=res, look=look, biomes=biomes)
     raise ValueError(f"unknown world {kind!r}, expected one of {WORLDS}")
 
 
@@ -37,6 +42,16 @@ def _episode(args):
     frames = np.zeros((steps + 1, res, res, 3), np.uint8)
     actions = np.zeros(steps, np.int64)
     states = np.zeros((steps + 1, 3), np.float32)       # x, y, facing (2d) or heading (3d)
+    if hasattr(world, "render_many"):            # web worlds: play the episode, then draw every frame in one batch
+        snaps = [world.snapshot()]
+        states[0] = _pose(world)
+        for t in range(steps):
+            actions[t] = a = policy()
+            world.move(a)
+            snaps.append(world.snapshot())
+            states[t + 1] = _pose(world)
+        frames[:] = world.render_many(snaps)
+        return frames, actions, states
     frames[0], states[0] = world.render(), _pose(world)
     for t in range(steps):
         a = policy()
@@ -49,9 +64,11 @@ def _episode(args):
 def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None):
     seeds = list(seeds)
     jobs = [(world, int(s), steps, res) for s in seeds]
-    workers = workers or min(len(seeds), os.cpu_count() or 1)
+    cpus = os.cpu_count() or 1
+    workers = workers or min(len(seeds), cpus)
     if workers > 1 and len(seeds) >= 8:
-        with ProcessPoolExecutor(workers) as pool:
+        ctx = mp.get_context("spawn") if world.startswith("webgl") else None   # each worker starts its own browser
+        with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
             eps = list(pool.map(_episode, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
     else:
         eps = [_episode(j) for j in jobs]
@@ -60,6 +77,7 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
         "actions": np.stack([e[1] for e in eps]),
         "states": np.stack([e[2] for e in eps]),
         "seeds": np.array(seeds),
+        "world": world,
     }
 
 
