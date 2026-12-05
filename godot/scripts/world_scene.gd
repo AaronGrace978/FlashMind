@@ -230,7 +230,9 @@ func _pines() -> Node3D:
 		_frustum(st, Vector3.ZERO, 0.75, 0.5, 0.0, ch - rz + 0.6, 6, BARK.darkened(0.2), BARK)
 		var green := PINE_A.lerp(PINE_B, rng.randf())
 		var tiers := 3
-		var bottom := ch - rz
+		# foliage starts above eye height: the rules let the camera stand 2.5 units from a trunk,
+		# well inside the crown's radius, so lower branches would fill the whole view
+		var bottom := maxf(ch - rz, WorldData.EYE + 1.2)
 		var top := ch + rz + 1.5
 		for k in range(tiers):
 			var f0 := float(k) / tiers

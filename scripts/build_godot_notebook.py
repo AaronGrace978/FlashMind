@@ -176,7 +176,7 @@ def main():
              "          f'(about {(n_train + VAL_WORLDS) * (STEPS + 1) / fps / 60:.0f} min)')\n"
              "else:\n"
              "    n_train = TRAIN_WORLDS\n"
-             "TAG = f'{WORLD}_{RES}_v2' if WORLD == 'godot' else f'{WORLD}_{RES}'   # v2: upright, true colours\n"
+             "TAG = f'{WORLD}_{RES}_v3' if WORLD == 'godot' else f'{WORLD}_{RES}'   # v3: true colours, clear of branches\n"
              "DATA, SAVED = f'/content/data/{TAG}', f'{BASE}/datasets/{TAG}'\n"
              "RUNS = f'{BASE}/runs/{TAG}_{PRESET}'\n"
              "os.makedirs(DATA, exist_ok=True); os.makedirs(RUNS, exist_ok=True)\n"

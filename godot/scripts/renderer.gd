@@ -26,8 +26,6 @@ var sky_mat: ShaderMaterial
 var scenes := {}                               # seed -> world scene
 var order: Array[int] = []                     # least recently used first
 var current = null                             # world scene being shown
-var flip_v := false                            # read-back comes out upside down (some GL drivers)
-var _calibrated := false
 
 
 func _ready() -> void:
@@ -75,24 +73,24 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.80, 0.86, 0.92)
-	env.fog_density = 0.0055
+	env.fog_density = 0.0028
 	env.fog_sky_affect = 0.0
-	env.fog_aerial_perspective = 0.35
+	env.fog_aerial_perspective = 0.2
 	env.ssr_enabled = true
 	env.ssr_max_steps = 48
 	env.ssao_enabled = true
 	env.ssao_radius = 1.5
 	env.glow_enabled = true
-	env.glow_intensity = 0.35
+	env.glow_intensity = 0.2
 	env.glow_bloom = 0.05
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.15
+	env.adjustment_saturation = 1.25
 	var we := WorldEnvironment.new()
 	we.environment = env
 	root3d.add_child(we)
@@ -142,33 +140,7 @@ func place_smooth(pos: Vector3, yaw: float) -> void:
 	current.skyline.position = Vector3(pos.x, 0.0, pos.z)
 
 
-func calibrate() -> void:
-	## Draw white over the top half of a tiny viewport and read it back: if the white
-	## comes back at the bottom, this renderer's read-back is upside down.
-	var sv := SubViewport.new()
-	sv.size = Vector2i(8, 8)
-	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
-	var bg := ColorRect.new()
-	bg.color = Color.BLACK
-	bg.size = Vector2(8, 8)
-	sv.add_child(bg)
-	var top := ColorRect.new()
-	top.color = Color.WHITE
-	top.size = Vector2(8, 4)
-	sv.add_child(top)
-	add_child(sv)
-	await RenderingServer.frame_post_draw
-	var img := sv.get_texture().get_image()
-	flip_v = img.get_pixel(4, 1).v < 0.5 and img.get_pixel(4, 6).v > 0.5
-	_calibrated = true
-	print("renderer: %s, read-back %s" % [RenderingServer.get_current_rendering_method(),
-			"flipped (corrected)" if flip_v else "upright"])
-	sv.queue_free()
-
-
 func render(data: WorldData, pose: Array, collected: PackedByteArray, res: int) -> Image:
-	if not _calibrated:
-		await calibrate()
 	show_world(data)
 	place(pose, collected)
 	var sv := viewport as SubViewport
@@ -179,8 +151,6 @@ func render(data: WorldData, pose: Array, collected: PackedByteArray, res: int) 
 	await RenderingServer.frame_post_draw
 	var img := sv.get_texture().get_image()
 	img.convert(Image.FORMAT_RGB8)
-	if flip_v:
-		img.flip_y()
 	if img.get_width() != res:
 		img.resize(res, res, Image.INTERPOLATE_LANCZOS)
 	return img
