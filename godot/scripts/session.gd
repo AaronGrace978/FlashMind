@@ -58,7 +58,7 @@ func _handle(line: String) -> void:
 	if op == "hello":
 		_reply({"ok": true, "protocol": PROTOCOL, "engine": "Godot " + Engine.get_version_info()["string"],
 				"map": WorldData.MAP, "step": WorldData.STEP, "headings": WorldData.HEADINGS,
-				"renderer": RenderingServer.get_current_rendering_method()})
+				"adapter": RenderingServer.get_video_adapter_name()})
 		return
 	if op == "bye":
 		peer.disconnect_from_host()
