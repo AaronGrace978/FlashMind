@@ -14,7 +14,7 @@
     <text x="316" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">RECORD_MINUTES, saved</text>
     <text x="316" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  to Google Drive</text>
     <rect x="568" y="60" width="240" height="140" rx="10" fill="#1c2430" stroke="#f97316" stroke-width="2"/>
-    <text x="588" y="90" fill="#fdba74" font-size="16" font-weight="600">3 · Train (A100)</text>
+    <text x="588" y="90" fill="#fdba74" font-size="16" font-weight="600">3 · Train (GPU)</text>
     <text x="588" y="118" fill="#cbd5e1">resumes after disconnects</text>
     <text x="588" y="142" fill="#a9b6c6">VAE · GRU · shuffled · diffusion</text>
     <text x="588" y="162" fill="#a9b6c6">scores + dreams → Drive</text>

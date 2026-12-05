@@ -1,6 +1,6 @@
 # FlashMind · Godot 4 backend
 
-[![Open the Godot notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/godot4/notebooks/flashmind_godot_colab.ipynb) &nbsp;**Train on Godot frames in Colab** (A100), from a dataset you record with Godot.
+[![Open the Godot notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/godot4/notebooks/flashmind_godot_colab.ipynb) &nbsp;**Run all in Colab** (T4 or A100): installs Godot, records worlds, trains and scores.
 
 ![Design concept: the Godot world on the left, ground truth vs the model's dream and the gates on the right](docs/concept.webp)
 
@@ -40,10 +40,10 @@ temporal effects), so the gates can render any candidate pose and compare.
 
 ## Train it on Colab
 
-![Workflow: Run all installs Godot, records worlds, trains on the A100 and scores the models, all inside Colab](docs/workflow.svg)
+![Workflow: Run all installs Godot, records worlds, trains on the GPU and scores the models, all inside Colab](docs/workflow.svg)
 
 Open [`notebooks/flashmind_godot_colab.ipynb`](../notebooks/flashmind_godot_colab.ipynb) with the button above,
-choose an **A100 (High-RAM)** runtime and **Run all**. Nothing to install or upload:
+choose a GPU runtime (**T4 works**; A100 is faster) and **Run all**. Resolution, training length and dataset size adapt to the GPU and memory. Nothing to install or upload:
 
 1. it installs Godot 4.3 and a virtual display, starts the server (Forward+ if Vulkan works, else the
    OpenGL Compatibility renderer) and shows the first frame,

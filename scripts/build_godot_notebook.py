@@ -35,7 +35,8 @@ def main():
     md, code = nbformat.v4.new_markdown_cell, nbformat.v4.new_code_cell
     nb.cells = [
         md("# FlashMind on Colab: Godot 4 worlds\n\n"
-           "**Runtime → Change runtime type → A100 GPU, High-RAM on**, then **Runtime → Run all**. Nothing else to do.\n\n"
+           "**Runtime → Change runtime type → a GPU** (T4 is fine, A100 is faster), then **Runtime → Run all**. Nothing else to do: "
+           "the settings adapt to the GPU and memory you get.\n\n"
            "What Run all does:\n"
            "1. installs Godot 4.3 and a virtual display, and starts the FlashMind Godot server "
            "(the Godot project is packed inside this notebook),\n"
@@ -49,10 +50,11 @@ def main():
            "renders on the CPU. That makes recording the slow part, so the notebook measures its speed first and "
            "records as many worlds as fit in `RECORD_MINUTES`. If Godot cannot start at all, the notebook says so "
            "loudly and trains on the built-in Python 3D world instead, so the run still finishes."),
-        code("RES = 128               # frame size: 64 or 128\n"
-             "PRESET = 'a100'         # training length: 'quick' (minutes, checks it runs), 'full' (T4) or 'a100'\n"
+        code("# 'auto' picks for the GPU you get: A100 -> 128 px, long training; T4 and others -> 64 px, shorter\n"
+             "RES = 'auto'            # or 64 / 128\n"
+             "PRESET = 'auto'         # or 'quick' (minutes, checks it runs), 'full' (T4-sized) or 'a100'\n"
              "TRAIN_WORLDS = 1500     # at most this many training worlds (96 steps each) ...\n"
-             "RECORD_MINUTES = 75     # ... and at most this long recording them\n"
+             "RECORD_MINUTES = 'auto' # ... and at most this long recording them (auto: 75 on A100, 45 otherwise)\n"
              "VAL_WORLDS = 64         # held-out worlds for scoring\n"
              "FULL_GATES = True       # also run the probe gates (control, position, round trips) against Godot"),
         code("import base64, io, os, tarfile\n"
@@ -63,6 +65,19 @@ def main():
              "!pip install -q -e .[dev]\n"
              "!nvidia-smi --query-gpu=name,memory.total --format=csv,noheader\n"
              "!python -m pytest -q"),
+        code("import torch\n"
+             "gpu = torch.cuda.get_device_name() if torch.cuda.is_available() else 'none'\n"
+             "big = 'A100' in gpu or 'H100' in gpu or 'L4' in gpu\n"
+             "if RES == 'auto': RES = 128 if big else 64\n"
+             "if PRESET == 'auto': PRESET = 'a100' if 'A100' in gpu or 'H100' in gpu else 'full'\n"
+             "if RECORD_MINUTES == 'auto': RECORD_MINUTES = 75 if big else 45\n"
+             "RAM = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')\n"
+             "MAX_WORLDS = int(0.3 * RAM / (97 * RES * RES * 3))     # keep the dataset to ~30% of RAM\n"
+             "TRAIN_WORLDS = min(TRAIN_WORLDS, MAX_WORLDS)\n"
+             "if gpu == 'none':\n"
+             "    print('No GPU! Runtime -> Change runtime type -> T4 GPU, then Run all again.')\n"
+             "print(f'GPU: {gpu} · RAM: {RAM / 1e9:.0f} GB -> RES {RES}, PRESET {PRESET}, '\n"
+             "      f'up to {TRAIN_WORLDS} training worlds, up to {RECORD_MINUTES} min recording')"),
         md("## Install Godot and start the server"),
         code("%%bash\n"
              "set -e\n"
@@ -211,7 +226,7 @@ def main():
              "    display(Img(f'{RUNS}/dreams.png'))\n"
              "    display(Img(f'{RUNS}/dreams.gif'))"),
     ]
-    nb.metadata = {"accelerator": "GPU", "colab": {"gpuType": "A100", "machine_shape": "hm"},
+    nb.metadata = {"accelerator": "GPU", "colab": {"gpuType": "T4"},
                    "kernelspec": {"name": "python3", "display_name": "Python 3"}}
     out = ROOT / "notebooks" / "flashmind_godot_colab.ipynb"
     nbformat.write(nb, out)
