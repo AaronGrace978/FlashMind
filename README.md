@@ -1,83 +1,154 @@
-# FlashMind
+<p align="center">
+  <img src="docs/banner.png" alt="FlashMind: small world models you can walk around in" width="100%">
+</p>
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb)
+<p align="center">
+  <b>Small, playable, action-conditioned world models, measured honestly.</b><br>
+  Procedural 3D worlds to train on · four pass/fail gates · runs on one GPU
+</p>
 
-Small, playable, action-conditioned world models that are measured honestly.
+<p align="center">
+  <a href="#run-it-on-colab"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"></a>
+  <a href="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml"><img src="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/PyTorch-2.2%2B-ee4c2c" alt="PyTorch 2.2+">
+  <img src="https://img.shields.io/badge/WebGL2-worlds-38e8c8" alt="WebGL2">
+  <img src="https://img.shields.io/badge/status-research%20preview-f5a623" alt="Status: research preview">
+</p>
 
-The first target is not "recreate Genie". It is:
+---
 
-> A small world model that demonstrably follows controls, survives multi-step rollouts,
-> and costs less than a diffusion-everywhere baseline, scored on held-out worlds.
+A **world model** watches a game and learns to *be* the game: you press a key, it paints the next frame.
+Big labs do this with huge models on huge clusters. FlashMind asks a smaller question:
 
-## What's here (v0.1)
+> Can a small model **demonstrably follow the controls**, **survive long rollouts**, **remember what it saw**,
+> and **cost less** than a diffusion-everywhere baseline, scored on worlds it has never seen?
 
-| Piece | File | What it does |
+Everything here is built so that question has a measurable answer: our own worlds with exact ground truth,
+baselines that expose cheating, and gates that a model either passes or fails.
+
+## The worlds
+
+<p align="center"><img src="docs/worlds.png" alt="Eight procedural worlds: jungle, desert, neon city, snow, volcano, autumn, alien planet, island" width="100%"></p>
+
+**FlashMind Worlds** (`web/world.html`) is a self-contained WebGL2 engine: one HTML file, no build step, no assets.
+Every world is generated from a seed: jungle rivers, desert dunes and mesas, a neon city with lit towers and signs,
+snowy pine forests, lava fields, autumn hills, an alien planet of glowing crystals and mushrooms, and tropical islands.
+Shadow-mapped sun, fog, a sky with stars, and water, ice, lava or goo that reflect it.
+
+```bash
+python -m http.server -d web 8000    # then open http://localhost:8000/world.html
+```
+
+Arrow keys or WASD to move, or press **Wander**. **Model's-eye view** shows the small frame a model would see.
+Add `#city`, `#desert`, `#alien` … to the URL to jump straight to a world.
+
+The training worlds are the same idea in pure numpy, so they run anywhere and know the exact ground truth:
+
+| | World | What's in it |
 |---|---|---|
-| **World3D simulator** | `flashmind/sim3d.py` | First-person 3D version: perspective ground with sun-tinted haze, **ray-traced soft shadows** (a ray from every ground patch to the sun through each tree crown and trunk, baked per world), lit crowns, trunks and faceted gems, lakes that reflect the sky and glint, clouds and lit mountains, 2x supersampling. Same rules: lakes and trunks block, gems vanish, the map wraps. Actions: stay, forward, back, turn left, turn right (16 headings). Renders 64 or 128 px. |
-| **3D gates** | `flashmind/gates3d.py` | Same four gates against exact poses. The probe renders the true pose, every pose within two moves, and the obvious wrong answers ("never moved", "other action") and asks which one the generated frame matches. Adds `look_back@N`: turn round and back, the real memory test in 3D. |
-| **DinoWorld simulator** | `flashmind/sim.py` | Ground truth. A fresh procedural world per seed: water blocks movement, tree canopies hide Dino (occlusion), gems vanish when collected (persistent state), the map wraps (revisits). Exact state is always known. |
-| **Data** | `flashmind/data.py` | Records frames, actions and exact state. A sticky random player that sometimes retraces its steps, so revisits are in the data. Splits are by **world seed**, never by frame. |
-| **Copy-last baseline** | `flashmind/models/baselines.py` | Repeats the last frame. Anything that can't beat it is ignoring dynamics. |
-| **Cheap core** | `flashmind/models/vae.py`, `latent_gru.py` | VAE (64×64 → 16×16×4 latents) + convolutional GRU conditioned on the action with FiLM. Trained on its **own multi-step rollouts**, not just next-frame prediction. |
-| **Diffusion baseline** | `flashmind/models/diffusion.py` | DIAMOND-style pixel diffusion with EDM preconditioning and noisy-context augmentation, sampled with 1 or 4 steps. |
-| **Position probe** | `flashmind/probe.py` | Finds where a generated frame puts Dino by matching it against the true world. Verified exact on real frames (`tests/`). |
-| **Four gates** | `flashmind/gates.py` | Control, rollout, memory and cost, on held-out worlds. |
+| <img src="docs/sim3d.png" width="300"> | **World3D** · `flashmind/sim3d.py` | First-person, 64 or 128 px. Ray-traced soft shadows baked per world, lit trees, lakes that reflect the sky, faceted gems, clouds and mountains. Lakes and trunks block you, gems vanish when collected, the map wraps. 5 actions, 16 headings. |
+| | **DinoWorld** · `flashmind/sim.py` | The original top-down world: water, canopies that hide you, gems, wrap-around. |
 
 ## The gates
 
-| Gate | Question | Metrics |
-|---|---|---|
-| **Control** | Change only the action: does the outcome change like the real world's? | `control_acc` (true actions), `control_acc_wrong_actions` (should be low: a model that scores the same with wrong actions ignores them), `respects_walls` (moves into water must not move) |
-| **Rollout** | Replay a recorded action sequence: is Dino where he should be? | Position hit rate and error at 1, 4, 16 and 64 steps, plus frame MSE |
-| **Memory** | Walk out N steps and back. | `round_trip@N`: the turnaround **and** the return must both be right. Return MSE alone is a trap: copy-last "returns" perfectly because it never leaves. |
-| **Cost** | What does a frame cost? | p50/p95 ms per frame at batch 1, GPU-seconds per generated second at 24 fps, parameters |
+A model has to pass these on **held-out worlds** (splits are by world seed, never by frame):
 
-## Run it
+| Gate | Question | What's measured |
+|---|---|---|
+| **Control** | Change only the action. Does the outcome change the way the real world's does? | Accuracy with the true actions, with wrong actions (should drop), and against walls (pressing into a lake must not move you) |
+| **Rollout** | Replay a recorded key sequence. Is the camera where it should be? | Pose hit rate and error at 1, 4, 16 and 64 steps; frame MSE |
+| **Memory** | Walk out and back, or turn round and back. Is the world still the same? | `round_trip@N` and `look_back@N`: the way out **and** the way back must both be right |
+| **Cost** | What does a frame cost? | ms per frame (p50/p95), GPU-seconds per generated second at 24 fps, parameters |
+
+**How it can't be gamed.** A *probe* renders the true pose, every pose within two moves, and the tempting
+wrong answers ("never moved", "pressed a different key"), and asks which one the generated frame matches.
+On real frames it is exact. Two baselines keep everyone honest:
+
+* **copy-last** repeats the last frame. It scores perfectly on "return to where you were" because it never leaves, which is why memory only counts if the way out was right too.
+* **latent-gru-shuffled** is trained with the actions scrambled. It learns what happens *on average*. A model that really follows the controls has to beat it.
+
+## The models
+
+| Model | Idea |
+|---|---|
+| **latent-gru** | A VAE squeezes each frame to 16×16×4 latents; a convolutional GRU, steered by the action through FiLM, predicts the next latent. Trained on its **own** multi-step rollouts, not just one step ahead. ~2.4 M params. |
+| **diffusion** | DIAMOND-style pixel diffusion with EDM preconditioning and noisy-context augmentation, sampled in 1 or 4 steps. The expensive baseline to beat. ~10.7 M params. |
+| **copy-last**, **latent-gru-shuffled** | The honesty baselines above. |
+
+## Run it on Colab
+
+1. Download [`notebooks/flashmind_colab.ipynb`](notebooks/flashmind_colab.ipynb) and upload it in Colab (**File → Upload notebook**).
+   While the repo is private, the Colab badge can't open it directly; use **File → Open notebook → GitHub**, tick **Include private repos**, and sign in instead.
+2. **Runtime → Change runtime type → A100 GPU, High-RAM.** A T4 works too, slower.
+3. Pick `WORLD`, `PRESET` and `RES` in the first cell, then **Runtime → Run all**.
+
+The code is packed inside the notebook, so no token is needed. It shows a walk through the world before training,
+then trains every model, runs the gates and draws each model's dream next to the real world.
+Checkpoints and results go to Google Drive; if Colab disconnects, **Run all** again and it picks up where it stopped.
+
+## Run it locally
 
 ```bash
 pip install -e .[dev]
-python -m pytest -q                         # simulator, probe and gate sanity checks
-python -m flashmind.cli all --quick         # ~10 min on CPU: proves the pipeline runs
-python -m flashmind.cli all                 # full run: GPU recommended (Colab T4 or better)
+python -m pytest -q                                          # simulators, probe and gate checks
+python -m flashmind.cli all --world 3d --quick               # ~10 min on CPU: proves the pipeline runs
+python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real run
 ```
 
-```bash
-python -m flashmind.cli all --world 3d --quick              # the 3D world, smoke test
-python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real 3D run on an A100
+| Option | Values |
+|---|---|
+| `--world` | `3d` (first-person) or `2d` (top-down) |
+| `--preset` | `quick` (smoke test), `full` (T4-sized), `a100` (4,000 worlds, bf16) |
+| `--res` | `64` or `128` (128 is 3D only, about 4× the cost) |
+| `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`) |
+| `--fresh` | redo stages whose output already exists |
+
+Stages can also run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
+Results land in `runs/<world>/results.md`; `visualize` writes `dreams.png` and `dreams.gif`.
+On CUDA the dataset stays on the GPU when it fits, matmuls use TF32 and diffusion trains in bf16 (A100) or fp16.
+After changing code, run `python scripts/build_colab_notebook.py` to repack the notebook.
+
+## Results
+
+The full A100 run hasn't been reported yet. Until it is, the only numbers are CPU smoke tests
+(40 training worlds, a few hundred steps), which show the pipeline works and nothing more:
+
+| Model (2D, smoke test) | Control ↑ | Wrong-action ↓ | Walls ↑ | Pos @16 ↑ | ms/frame (CPU) | Params (M) |
+|---|---|---|---|---|---|---|
+| copy-last | 20% | 20% | 0% | 0% | 0.0 | 0 |
+| latent-gru | 60% | 0% | 100% | 67% | 5.1 | 2.4 |
+| diffusion-1step | 13% | 0% | 0% | 0% | 31.9 | 10.7 |
+| diffusion-4step | 33% | 0% | 0% | 17% | 126.7 | 10.7 |
+
+## Project layout
+
 ```
-
-Options: `--world 2d|3d`, `--preset quick|full|a100`, `--res 64|128` (128 is 3D only), `--data`, `--runs` (default `data/<world>`, `runs/<world>`).
-Steps can be run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
-`all` skips stages whose output exists (`--fresh` redoes them) and training resumes from a checkpoint saved every 5 minutes, so after a Colab disconnect you just run it again.
-`latent-gru-shuffled` is the control experiment: the same core trained with actions scrambled between sequences. A model that follows the controls must beat it.
-On CUDA the dataset is kept on the GPU when it fits, matmuls use TF32 and diffusion trains in bf16 (A100) or fp16.
-
-Results land in `runs/<world>/results.md` and `results.json`; `visualize` draws `dreams.png` and `dreams.gif` (the real world vs each model's dream from the same key presses).
-On Colab, use the **Open in Colab** badge at the top: choose an A100 (High-RAM), set `WORLD`, `PRESET`, `RES`, and Run all. It shows a walk through the 3D world before training and saves everything to Google Drive.
-The code is packed inside the notebook, so no token is needed; after changing code, run `python scripts/build_colab_notebook.py` to repack it.
-
-### Smoke-test numbers (not results)
-
-From `--quick` on a CPU: 40 training worlds, a few hundred training steps, 6 test worlds.
-They only show the pipeline works; the full run is the experiment.
-
-| Model | Control ↑ | Wrong-action ↓ | Walls ↑ | Pos @16 ↑ | Round trip @8 ↑ | ms/frame p50 (CPU) | Params (M) |
-|---|---|---|---|---|---|---|---|
-| copy-last | 20% | 20% | 0% | 0% | 0% | 0.0 | 0 |
-| latent-gru | 60% | 0% | 100% | 67% | 0% | 5.1 | 2.4 |
-| diffusion-1step | 13% | 0% | 0% | 0% | 0% | 31.9 | 10.7 |
-| diffusion-4step | 33% | 0% | 0% | 17% | 0% | 126.7 | 10.7 |
+flashmind/
+  sim.py, sim3d.py        the training worlds (exact ground truth)
+  data.py                 recording episodes; splits by world seed
+  models/                 VAE, latent GRU, diffusion U-Net, baselines
+  gates.py, gates3d.py    control, rollout, memory and cost gates
+  train.py, cli.py        training loops and the command line
+  viz.py                  world tours and dream comparisons
+web/world.html            FlashMind Worlds, the WebGL2 engine
+notebooks/                the Colab notebook (code packed inside)
+tests/                    simulator, probe and gate checks
+```
 
 ## Roadmap
 
-Each step has to earn its complexity through an ablation on the gates.
+Each step has to earn its place with an ablation on the gates.
 
-1. **v0.1 (this):** harness, baselines, cheap core vs diffusion.
-2. **Full-scale comparison** on a GPU; multiple seeds; action-shuffled *training* baseline (added).
-2b. **3D world (added):** first-person World3D with exact poses, the same gates plus look-back memory.
-3. **Selective refinement:** a calibrated predictor decides when the diffusion model is worth calling; report the cost/quality trade-off.
-4. **Persistent memory:** recurrent compressed state or retrieval, added only where round-trip tests fail.
-5. **Engine-state + neural renderer:** a real engine (three.js) owns state; the model paints frames from rough renders of DinoBuddy's own 3D model.
-6. **Latent-space agents:** policies trained on latents without decoding RGB.
+- [x] Harness, baselines, cheap core vs diffusion
+- [x] Action-shuffled baseline; A100 notebook with resumable training
+- [x] World3D: first-person worlds with exact poses and look-back memory
+- [x] FlashMind Worlds: eight WebGL2 biomes
+- [ ] Full A100 comparison across several seeds
+- [ ] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
+- [ ] Dream mode: export a trained model to ONNX and play it in the browser next to the real world
+- [ ] Desktop app (Tauri)
+- [ ] Selective refinement: call the diffusion model only where the cheap model is unsure
+- [ ] Persistent memory, added only where round-trip tests fail
 
-Training data is generated by our own simulators and renders only.
+All training data comes from our own simulators. No game footage, no scraped video.

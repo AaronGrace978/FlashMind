@@ -672,7 +672,12 @@ function build(seed, k = kind) {
   const r = rng32(seed + 99); let x, z, tries = 0;
   let heading = Math.floor(r() * HEADINGS);
   if (world.B.terrain === 'city') { x = Math.floor(r() * 8) * 32 + 4; z = Math.floor(r() * 8) * 32 + 4; heading = Math.floor(r() * 4) * 4; }
-  else do { x = r() * W; z = r() * W; tries++; } while (isBlocked(x, z) && tries < 5000);
+  else {
+    // start somewhere roomy: clear of crowns all round and with an open view ahead
+    const roomy = (x, z, m) => !isBlocked(x, z) && !world.circles.some(c => Math.hypot(wrapD(c[0] - x), wrapD(c[1] - z)) < c[2] * 1.8 + m);
+    const ahead = (x, z, h) => [3, 6, 9].every(d => !isBlocked(x + d * Math.cos(h / HEADINGS * 6.283), z + d * Math.sin(h / HEADINGS * 6.283)));
+    do { x = r() * W; z = r() * W; tries++; } while (!(roomy(x, z, tries < 3000 ? 2.5 : 0) && (tries > 4000 || ahead(x, z, heading))) && tries < 5000);
+  }
   state = {x, z, heading};
   disp = {x, z, a: state.heading / HEADINGS * 6.283};
   blocked = 0; collect(); hud();
