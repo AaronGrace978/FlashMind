@@ -15,36 +15,43 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for path in ("pyproject.toml", "flashmind", "tests"):
+        for path in ("pyproject.toml", "flashmind", "tests", "web"):
             tar.add(ROOT / path, arcname=path, filter=lambda t: None if "__pycache__" in t.name else t)
     payload = base64.b64encode(buf.getvalue()).decode()
     nb = nbformat.v4.new_notebook()
     md, code = nbformat.v4.new_markdown_cell, nbformat.v4.new_code_cell
     nb.cells = [
-        md("# FlashMind on Colab: 3D worlds\n\n"
-           "1. **Runtime → Change runtime type → A100 GPU, High-RAM on** (a T4 works too, slower).\n"
+        md("# FlashMind on Colab: train on the WebGL worlds\n\n"
+           "1. **Runtime → Change runtime type → A100 GPU, High-RAM on.**\n"
            "2. Pick the settings in the next cell, then **Runtime → Run all**.\n\n"
-           "The code is packed inside this notebook, so no GitHub token is needed.\n\n"
-           "* `WORLD = '3d'`: first-person 3D world: ray-traced sun shadows, lit trees, lakes, gems, sky and mountains.\n"
-           "  `'2d'` is the original top-down world.\n"
-           "* `PRESET`: `'quick'` checks everything runs (minutes); `'a100'` is the real experiment "
-           "(4,000 worlds, bf16); `'full'` is the smaller T4-sized run.\n"
-           "* `RES`: `64` or `128` (3D only). 128 shows four times the detail and costs roughly four times as much.\n"
-           "* `SAVE_TO_DRIVE`: keeps checkpoints and results in Google Drive (the training data is rebuilt locally). "
-           "If Colab disconnects, **Run all** again: finished stages are skipped and training resumes from its last checkpoint. "
+           "The models learn from **FlashMind Worlds**, the same WebGL2 engine as `web/world.html`: "
+           "eight biomes (jungle, desert, neon city, snow, volcano, autumn, alien, island), drawn by headless Chrome "
+           "in the look you choose. The code is packed inside this notebook, so no GitHub token is needed.\n\n"
+           "* `LOOK`: `'hd'` (grass, soft shadows, bloom), `'paper'`, `'comic'`, `'cel'` or `'lowpoly'`.\n"
+           "* `BIOMES`: `'all'`, or a list such as `'jungle,snow,city'`.\n"
+           "* `PRESET`: `'quick'` checks everything runs (minutes); `'full'` is the real run (2,000 worlds, ~6 h on an A100); "
+           "`'a100'` is bigger (4,000 worlds, longer).\n"
+           "* `RES`: `64` or `128` (128 costs about four times as much).\n"
+           "* `SAVE_TO_DRIVE`: keeps the data, checkpoints and results in Google Drive. If Colab disconnects, "
+           "**Run all** again: finished stages are skipped and training resumes from its last checkpoint. "
            "When Google asks for permission, tick **every** box. If Drive won't mount, the notebook carries on without it "
-           "and offers the results as a download at the end."),
-        code("WORLD = '3d'          # '3d' or '2d'\n"
-             "PRESET = 'a100'       # 'quick', 'full' or 'a100'\n"
-             "RES = 64              # 64 or 128 (128: 3D only)\n"
+           "and offers the results as a download at the end.\n\n"
+           "*`WORLD = '3d'` or `'2d'` still trains on the older numpy worlds.*"),
+        code("WORLD = 'webgl'       # 'webgl' (the beautiful worlds), or '3d' / '2d' (older numpy worlds)\n"
+             "LOOK = 'hd'           # 'hd', 'paper', 'comic', 'cel' or 'lowpoly'   (webgl only)\n"
+             "BIOMES = 'all'        # 'all' or e.g. 'jungle,snow,city'          (webgl only)\n"
+             "PRESET = 'full'       # 'quick', 'full' or 'a100'\n"
+             "RES = 64              # 64 or 128\n"
              "SAVE_TO_DRIVE = True"),
         code("import base64, io, os, tarfile\n"
              f"CODE = '{payload}'\n"
              "os.makedirs('/content/FlashMind', exist_ok=True)\n"
              "tarfile.open(fileobj=io.BytesIO(base64.b64decode(CODE)), mode='r:gz').extractall('/content/FlashMind', filter='data')\n"
              "%cd /content/FlashMind\n"
-             "!pip install -q -e .[dev]\n"
+             "!pip install -q -e .[dev] playwright\n"
+             "!python -m playwright install --with-deps chromium > /dev/null 2>&1 && echo 'headless Chrome ready'\n"
              "!nvidia-smi --query-gpu=name,memory.total --format=csv,noheader\n"
+             "!nproc\n"
              "!python -m pytest -q"),
         code("ROOT = '/content'\n"
              "if SAVE_TO_DRIVE:\n"
@@ -59,20 +66,20 @@ def main():
              "              'Carrying on WITHOUT Drive: results are kept on this Colab machine and offered as a download at the end.\\n'\n"
              "              'If Colab disconnects before then, progress is lost. To use Drive next time: click the folder icon on the left,\\n'\n"
              "              'then the Drive icon, allow every permission, and run all again.')\n"
-             "TAG = f'{WORLD}_{RES}_{PRESET}'\n"
-             "# data stays on the Colab disk (it is rebuilt in minutes and can reach ~19 GB at 128 px);\n"
-             "# checkpoints and results go to Drive\n"
-             "DATA, RUNS = f'/content/data/{TAG}', f'{ROOT}/runs/{TAG}'\n"
+             "WEB = WORLD == 'webgl'\n"
+             "TAG = f\"webgl_{LOOK}_{BIOMES.replace(',', '-')}_{RES}_{PRESET}\" if WEB else f'{WORLD}_{RES}_{PRESET}'\n"
+             "FLAGS = f'--world {WORLD}' + (f' --look {LOOK} --biomes {BIOMES}' if WEB else '')\n"
+             "# webgl data takes a while to render, so it is kept on Drive too; numpy data is rebuilt locally in minutes\n"
+             "DATA = f'{ROOT}/data/{TAG}' if WEB else f'/content/data/{TAG}'\n"
+             "RUNS = f'{ROOT}/runs/{TAG}'\n"
              "os.makedirs(RUNS, exist_ok=True)\n"
              "print('data ->', DATA)\nprint('runs ->', RUNS)"),
-        md("## A walk through the world (before any training)\n\nHeld-out worlds the models never see, rendered by the simulator itself."),
-        code("from pathlib import Path\n"
-             "from IPython.display import Image as Img, Markdown, display\n"
-             "from flashmind.viz import world_tour\n"
-             "gif, png = world_tour(Path(RUNS), world=WORLD, res=128 if WORLD == '3d' else 64)\n"
-             "display(Img(str(png)))\ndisplay(Img(str(gif)))"),
-        md("## Train and evaluate\n\nData → VAE → latent GRU → action-shuffled GRU (control experiment) → diffusion → gates → pictures."),
-        code("!python -m flashmind.cli all --world {WORLD} --preset {PRESET} --res {RES} --data {DATA} --runs {RUNS}"),
+        md("## A walk through the worlds (before any training)\n\nHeld-out worlds the models never see, one per biome."),
+        code("from IPython.display import Image as Img, Markdown, display\n"
+             "!python -m flashmind.cli tour {FLAGS} --res {RES} --runs {RUNS}\n"
+             "display(Img(f'{RUNS}/tour.png'))\ndisplay(Img(f'{RUNS}/tour.gif'))"),
+        md("## Train and evaluate\n\nRender the data → VAE → latent GRU → action-shuffled GRU (control experiment) → diffusion → gates → pictures."),
+        code("!python -m flashmind.cli all {FLAGS} --preset {PRESET} --res {RES} --data {DATA} --runs {RUNS}"),
         md("## Results\n\nScored on held-out worlds. `latent-gru-shuffled` was trained with scrambled actions: "
            "a model that really follows the controls must beat it on Control, Walls and the round trips."),
         code("display(Markdown(open(f'{RUNS}/results.md').read()))"),

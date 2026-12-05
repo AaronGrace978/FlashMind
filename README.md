@@ -49,7 +49,17 @@ python -m http.server -d web 8000    # then open http://localhost:8000/world.htm
 Arrow keys or WASD to move, or press **Wander**. **Model's-eye view** shows the small frame a model would see.
 Add `#city`, `#desert`, `#alien` … to the URL to jump straight to a world, and `/lowpoly`, `/cel`, `/paper` or `/comic` for a look (`#snow/paper`).
 
-The training worlds are the same idea in pure numpy, so they run anywhere and know the exact ground truth:
+**The models train on these worlds.** Headless Chrome renders them for the training data and the gates:
+Python keeps the exact state (position, heading, gems) and applies the same rules as the page, so every frame
+can be redrawn exactly for scoring. Pick the look and the biomes:
+
+```bash
+pip install -e .[dev] playwright && python -m playwright install --with-deps chromium
+python -m flashmind.cli all --world webgl --look hd --biomes all --preset full --res 128
+python -m flashmind.cli tour --world webgl --look paper            # a walk through every biome, no training
+```
+
+There are also two simpler worlds in pure numpy that need no browser:
 
 | | World | What's in it |
 |---|---|---|
@@ -87,9 +97,9 @@ On real frames it is exact. Two baselines keep everyone honest:
 1. Download [`notebooks/flashmind_colab.ipynb`](notebooks/flashmind_colab.ipynb) and upload it in Colab (**File → Upload notebook**).
    While the repo is private, the Colab badge can't open it directly; use **File → Open notebook → GitHub**, tick **Include private repos**, and sign in instead.
 2. **Runtime → Change runtime type → A100 GPU, High-RAM.** A T4 works too, slower.
-3. Pick `WORLD`, `PRESET` and `RES` in the first cell, then **Runtime → Run all**.
+3. In the first cell keep `WORLD = 'webgl'`, pick `LOOK` (`hd`, `paper`, `comic`, `cel`, `lowpoly`), `BIOMES`, `PRESET` and `RES`, then **Runtime → Run all**.
 
-The code is packed inside the notebook, so no token is needed. It shows a walk through the world before training,
+The code is packed inside the notebook, so no token is needed. It installs headless Chrome, shows a walk through every biome before training,
 then trains every model, runs the gates and draws each model's dream next to the real world.
 Checkpoints and results go to Google Drive; if Colab disconnects, **Run all** again and it picks up where it stopped.
 
@@ -104,9 +114,10 @@ python -m flashmind.cli all --world 3d --preset a100 --res 128   # the real run
 
 | Option | Values |
 |---|---|
-| `--world` | `3d` (first-person) or `2d` (top-down) |
+| `--world` | `webgl` (FlashMind Worlds), `3d` (numpy first-person) or `2d` (top-down) |
+| `--look`, `--biomes` | webgl only: `hd`, `lowpoly`, `cel`, `paper`, `comic`; `all` or e.g. `jungle,snow,city` |
 | `--preset` | `quick` (smoke test), `full` (T4-sized), `a100` (4,000 worlds, bf16) |
-| `--res` | `64` or `128` (128 is 3D only, about 4× the cost) |
+| `--res` | `64` or `128` (not for 2D; about 4× the cost) |
 | `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`) |
 | `--fresh` | redo stages whose output already exists |
 
@@ -131,7 +142,8 @@ The full A100 run hasn't been reported yet. Until it is, the only numbers are CP
 
 ```
 flashmind/
-  sim.py, sim3d.py        the training worlds (exact ground truth)
+  webworld.py             FlashMind Worlds as a training world (headless Chrome)
+  sim.py, sim3d.py        the numpy worlds (exact ground truth)
   data.py                 recording episodes; splits by world seed
   models/                 VAE, latent GRU, diffusion U-Net, baselines
   gates.py, gates3d.py    control, rollout, memory and cost gates
@@ -151,7 +163,7 @@ Each step has to earn its place with an ablation on the gates.
 - [x] World3D: first-person worlds with exact poses and look-back memory
 - [x] FlashMind Worlds: eight WebGL2 biomes in five looks (HD, low-poly, cel, paper, comic ink)
 - [ ] Full A100 comparison across several seeds
-- [ ] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
+- [x] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
 - [ ] Dream mode: export a trained model to ONNX and play it in the browser next to the real world
 - [ ] Desktop app (Tauri)
 - [ ] Selective refinement: call the diffusion model only where the cheap model is unsure

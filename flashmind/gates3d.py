@@ -19,6 +19,7 @@ import torch
 from .data import to_uint8
 from .gates import _start, cost_gate  # noqa: F401  (cost is world-independent)
 from .sim import N_ACTIONS, OPPOSITE
+from .data import make_world
 from .sim3d import STEP, World3D, pose_distance, same_pose
 
 
@@ -64,6 +65,14 @@ def probe(frame: np.ndarray, truth: World3D, extras=()):
     for w in extras:
         cands.setdefault(_key(w), w)
     worlds = list(cands.values())
+    if hasattr(truth, "render_many"):                 # web worlds: draw the missing candidates in one batch
+        keys = [(w.seed, w.res, _key(w), w.collected.tobytes()) for w in worlds]
+        todo = [(k, w) for k, w in zip(keys, worlds) if k not in _CACHE]
+        if todo:
+            if len(_CACHE) > 40_000:
+                _CACHE.clear()
+            for (k, _), f in zip(todo, truth.render_many([w.snapshot() for _, w in todo])):
+                _CACHE[k] = f
     renders = np.stack([_render(w) for w in worlds]).astype(np.float32)
     err = ((renders - frame.astype(np.float32)[None]) ** 2).mean(axis=(1, 2, 3))
     best = worlds[int(err.argmin())].pose()
@@ -73,7 +82,11 @@ def probe(frame: np.ndarray, truth: World3D, extras=()):
 
 
 def _world(seed, test):
-    return World3D(int(seed), res=test["frames"].shape[2])
+    return make_world(str(test.get("world", "3d")), int(seed), test["frames"].shape[2])
+
+
+def _step(w) -> float:
+    return getattr(w, "STEP", STEP)
 
 
 def _context_worlds(seeds, actions, ctx, test):
@@ -112,7 +125,7 @@ def control_gate(model, test, ctx, device, k=4):
                 hit, _, _ = probe(f, twin, extras=[starts[e], *outcomes[e]])
                 rows[mode].append(hit)
                 moved = pose_distance(starts[e].pose(), twin.pose())
-                if mode == "true" and a in (1, 2) and moved < k * STEP - 1e-6:
+                if mode == "true" and a in (1, 2) and moved < k * _step(twin) - 1e-6:
                     rows["blocked"].append(hit)
     return {
         "control_acc": float(np.mean(rows["true"])),
@@ -147,7 +160,7 @@ def rollout_gate(model, test, ctx, device, horizons=(1, 4, 16, 64)):
             w, prev = truth[k][e]
             hit, dist, dh = probe(g[e], w, extras=[prev])
             hits.append(hit)
-            errs.append(dist + STEP * dh)            # one heading step counts like one move
+            errs.append(dist + _step(w) * dh)            # one heading step counts like one move
         t = ctx - 1 + k
         out[f"pos_err@{k}"] = float(np.mean(errs))
         out[f"pos_hit@{k}"] = float(np.mean(hits))

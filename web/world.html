@@ -89,7 +89,7 @@ input[type=range]{accent-color:var(--acc);width:min(220px,100%)}
 precision highp float; precision highp sampler2DShadow;
 uniform vec3 uSun, uSunCol, uZenith, uHorizon, uCam; uniform float uFog; uniform int uStyle;  // 0 low-poly, 1 cel, 2 paper, 3 comic ink, 4 HD
 uniform int uBiome;  // 0 jungle 1 desert 2 city 3 snow 4 volcano 5 autumn 6 alien 7 island
-uniform sampler2DShadow uShadow; uniform mat4 uLightVP;
+uniform sampler2DShadow uShadow; uniform mat4 uLightVP; uniform int uWrapShadow;
 uniform highp sampler2D uH; uniform mediump sampler2D uGround;   // heights and ground colour (HD look)
 float hTex(int x,int z){ return texelFetch(uH,ivec2((x%128+128)%128,(z%128+128)%128),0).r; }
 float H(vec2 p){ vec2 g=p/2.0; ivec2 i=ivec2(floor(g)); vec2 f=fract(g);
@@ -99,7 +99,7 @@ float vnz(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix
 float fbm2(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<5;i++){ s+=a*vnz(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; } return s; }
 vec3 sky(vec3 d){ float t=max(d.y,0.0); vec3 c=mix(uHorizon,uZenith,pow(t,0.42));
   float s=max(dot(d,uSun),0.0); c+=uSunCol*(pow(s,5.0)*0.22+pow(s,48.0)*0.6); if(s>0.9993) c+=uSunCol*4.0; return c; }
-float shadowAt(vec3 w, vec3 n){ vec4 p=uLightVP*vec4(w+n*0.12,1.0); vec3 q=p.xyz/p.w*0.5+0.5;
+float shadowAt(vec3 w, vec3 n){ if(uWrapShadow==1) w.xz=mod(w.xz,256.0); vec4 p=uLightVP*vec4(w+n*0.12,1.0); vec3 q=p.xyz/p.w*0.5+0.5;
   if(q.x<0.0||q.x>1.0||q.y<0.0||q.y>1.0||q.z>1.0) return 1.0; float s=0.0; vec2 ts=vec2(1.0/2048.0);
   for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) s+=texture(uShadow,vec3(q.xy+vec2(i,j)*ts*1.5,q.z-0.0012)); return s/9.0; }
 vec3 light(vec3 a, vec3 n, vec3 w, float sh){ float d=max(dot(n,uSun),0.0)*sh;
@@ -120,9 +120,10 @@ vec3 tonemap(vec3 c){ c=(c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14); c=pow(clamp(c,
 <script type="x-shader/x-vertex" id="objVS">
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; layout(location=2) in float aSway; layout(location=5) in float aGlow;
 layout(location=3) in vec4 iPS; layout(location=4) in float iRot;
-uniform mat4 uVP; uniform vec2 uTile; uniform float uTime, uWind, uSpin;
+uniform mat4 uVP; uniform vec2 uTile, uEyeXZ, uFwdXZ; uniform float uTime, uWind, uSpin, uCull;
 out vec3 vW; out vec3 vC; out float vG; out float vS; out vec3 vCtr;
-void main(){ vS=aSway; vCtr=iPS.xyz+vec3(uTile.x,0.0,uTile.y); float r=iRot+uSpin, c=cos(r), s=sin(r); vec3 p=aPos*iPS.w; p=vec3(c*p.x-s*p.z,p.y,s*p.x+c*p.z);
+void main(){ vS=aSway; vCtr=iPS.xyz+vec3(uTile.x,0.0,uTile.y);
+  if(uCull>0.0){ vec2 d=vCtr.xz-uEyeXZ; if(dot(d,d)>uCull*uCull||dot(d,uFwdXZ)<-6.0*iPS.w-4.0){ gl_Position=vec4(2.0,2.0,2.0,1.0); vW=vec3(0.0); vC=vec3(0.0); vG=0.0; return; } } float r=iRot+uSpin, c=cos(r), s=sin(r); vec3 p=aPos*iPS.w; p=vec3(c*p.x-s*p.z,p.y,s*p.x+c*p.z);
   vec3 w=p+iPS.xyz+vec3(uTile.x,0.0,uTile.y); float ph=uTime*1.4+iPS.x*0.21+iPS.z*0.17;
   w.xz+=aSway*uWind*vec2(sin(ph),cos(ph*0.83))*0.22*iPS.w; vW=w; vC=aCol; vG=aGlow; gl_Position=uVP*vec4(w,1.0); }
 </script>
@@ -956,6 +957,7 @@ function setCommon(u, sun, lightVP, cam) {
   gl.uniform3fv(u.uSun, sun.dir); gl.uniform3fv(u.uSunCol, sun.col); gl.uniform3fv(u.uZenith, sun.zen); gl.uniform3fv(u.uHorizon, sun.hor);
   gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uFog, 1 / world.B.fog); gl.uniform1i(u.uStyle, style);
   if (u.uBiome) gl.uniform1i(u.uBiome, Object.keys(BIOMES).indexOf(kind)); if (u.uLightVP) gl.uniformMatrix4fv(u.uLightVP, false, lightVP);
+  if (u.uWrapShadow) gl.uniform1i(u.uWrapShadow, CULL ? 1 : 0);
   if (u.uShadow) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, shadowTex); gl.uniform1i(u.uShadow, 1); }
   if (u.uH) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, heightTex); gl.uniform1i(u.uH, 2); }
   if (u.uGround) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, groundTex); gl.uniform1i(u.uGround, 4); }
@@ -968,16 +970,22 @@ function tiles(cx, cz, reach) {
   }
   return out;
 }
+let CULL = null, staticShadow = null;   // headless: {x, z, fx, fz, dist}
 function drawObjects(prog, vp, ts, time, shadowPass) {
-  const u = prog.u; gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uWind, world.B.wind); gl.uniform1f(u.uSpin, 0);
+  const u = prog.u;
+  const cull = CULL && !shadowPass;
+  if (u.uCull) { gl.uniform1f(u.uCull, cull ? CULL.dist : 0); if (cull) { gl.uniform2f(u.uEyeXZ, CULL.x, CULL.z); gl.uniform2f(u.uFwdXZ, CULL.fx, CULL.fz); } } gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uWind, world.B.wind); gl.uniform1f(u.uSpin, 0);
   for (const t of ts) {
+    if (cull && [[0, 0], [W, 0], [0, W], [W, W]].every(([a, b]) => (t[0] + a - CULL.x) * CULL.fx + (t[1] + b - CULL.z) * CULL.fz < -8)) continue;
     gl.uniform2f(u.uTile, t[0], t[1]);
     if (u.uTerrain) gl.uniform1i(u.uTerrain, 1);
+    if (u.uCull) gl.uniform1f(u.uCull, 0);            // culling is per instance: never for the ground or the city
     gl.bindVertexArray(S.terrain.vao); setStatic(); gl.drawArrays(gl.TRIANGLES, 0, S.terrain.count);
     if (u.uTerrain) gl.uniform1i(u.uTerrain, 0);
     if (S.city) { gl.bindVertexArray(S.city.vao); setStatic(); gl.drawArrays(gl.TRIANGLES, 0, S.city.count); }
+    if (u.uCull) gl.uniform1f(u.uCull, cull ? CULL.dist : 0);
     if (u.uRound) gl.uniform1i(u.uRound, 1);
-    S.groups.forEach((g, gi) => { if (shadowPass && world.groups[gi].spec.t === 'tuft') return; for (const o of g) { gl.bindVertexArray(o.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, o.count, o.inst); } });
+    S.groups.forEach((g, gi) => { if ((shadowPass || (CULL && style === 4)) && world.groups[gi].spec.t === 'tuft') return; for (const o of g) { gl.bindVertexArray(o.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, o.count, o.inst); } });
     if (u.uRound) gl.uniform1i(u.uRound, 0);
     if (!shadowPass && S.gem.inst) { gl.uniform1f(u.uSpin, time * 1.5); gl.bindVertexArray(S.gem.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, S.gem.count, S.gem.inst); gl.uniform1f(u.uSpin, 0); }
   }
@@ -988,13 +996,17 @@ function render(fb, w, h, time) {
   const proj = M.persp(70 * Math.PI / 180, w / h, 0.1, 1800);
   const view = M.look(cam, [disp.x + fx, cy - 0.12, disp.z + fz], [0, 1, 0]), vp = M.mul(proj, view);
   const vpRot = M.mul(proj, M.look([0, 0, 0], [fx, -0.12, fz], [0, 1, 0]));
-  const R = 70, c = [disp.x + fx * 35, world.heightAt(disp.x, disp.z), disp.z + fz * 35];
-  const lightVP = M.mul(M.ortho(R, 1, 400), M.look([c[0] + sun.dir[0] * 200, c[1] + sun.dir[1] * 200, c[2] + sun.dir[2] * 200], c, [0, 1, 0]));
-  const ts = tiles(disp.x, disp.z, 170);
+  // headless: one shadow map for the whole (wrapping) world, drawn once per world; otherwise one that follows the camera
+  const stat = !!CULL, R = stat ? W / 2 + 24 : 70, c = stat ? [W / 2, 0, W / 2] : [disp.x + fx * 35, world.heightAt(disp.x, disp.z), disp.z + fz * 35];
+  const lightVP = M.mul(M.ortho(R, 1, stat ? 900 : 400), M.look([c[0] + sun.dir[0] * (stat ? 400 : 200), c[1] + sun.dir[1] * (stat ? 400 : 200), c[2] + sun.dir[2] * (stat ? 400 : 200)], c, [0, 1, 0]));
+  const drawShadow = !stat || staticShadow !== world;
+  const ts = tiles(disp.x, disp.z, CULL ? CULL.dist + 10 : 170);
+  if (drawShadow) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFB); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
   gl.useProgram(P.depth.p); drawObjects(P.depth, lightVP, tiles(c[0], c[2], R * 1.5), time, true);
-  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.disable(gl.POLYGON_OFFSET_FILL); if (stat) staticShadow = world;
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.depthMask(false); gl.disable(gl.DEPTH_TEST);
   gl.useProgram(P.sky.p); setCommon(P.sky.u, sun, lightVP, cam); gl.uniformMatrix4fv(P.sky.u.uInv, false, M.inv(vpRot)); gl.uniform1f(P.sky.u.uStars, sun.stars); gl.uniform1f(P.sky.u.uTime, time);
@@ -1107,7 +1119,47 @@ $('wander').onclick = () => {
 const parseHash = () => { const [k, s] = location.hash.slice(1).split('/'); const i = STYLES.indexOf(s === 'natural' ? 'lowpoly' : s); return [BIOMES[k] ? k : null, i < 0 ? 4 : i]; };
 addEventListener('hashchange', () => { const [k, s] = parseHash(); if (s !== style) setStyle(s); if (k && k !== kind) build(world.seed, k); });
 
-try { const [k, s] = parseHash(); style = s; build(7, k || 'jungle'); setStyle(s); requestAnimationFrame(frame); }
+// ---------- headless mode: flashmind/webworld.py owns the state, this page only draws the frames ----------
+const HEADLESS = /[?&]headless/.test(location.search), LOOK_ID = {lowpoly: 0, cel: 1, paper: 2, comic: 3, hd: 4}, FBOS = {};
+function fboFor(res) {
+  if (FBOS[res]) return FBOS[res];
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, res, res);
+  const dep = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, res, res);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return (FBOS[res] = {fb});
+}
+let builtKey = '';
+function ensure(k, seed) { const key = k + ':' + seed; if (builtKey !== key) { build(seed, k); builtKey = key; } }
+window.FM = {
+  ready: false,
+  // the world's rules, for Python: heights, obstacles, gems and the start pose
+  load(k, seed) {
+    builtKey = ''; ensure(k, seed);
+    return {h: Array.from(world.h), circles: world.circles, boxes: world.boxes, gems: world.gems.map(p => [p[0], p[2]]),
+      liquid: world.B.liquid, spawn: [state.x, state.z, state.heading]};
+  },
+  // poses: [[x, z, heading, "indices of collected gems"]]; returns base64 RGB frames, res x res, top row first
+  render(k, seed, look, res, poses, time = 12) {
+    ensure(k, seed); style = LOOK_ID[look] ?? 4;
+    const f = fboFor(res), n = res * res, out = new Uint8Array(poses.length * n * 3), px = new Uint8Array(n * 4);
+    let gemKey = null;
+    poses.forEach(([x, z, h, got], i) => {
+      if (got !== gemKey) { world.collected.fill(0); if (got) for (const g of got.split(',')) world.collected[+g] = 1; setInstances(S.gem, gemList()); gemKey = got; }
+      state = {x, z, heading: h}; disp = {x, z, a: h / HEADINGS * 6.283};
+      CULL = {x, z, fx: Math.cos(disp.a), fz: Math.sin(disp.a), dist: Math.min(130, world.B.fog * 0.8)};
+      renderStyled(f.fb, res, res, time); CULL = null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb); gl.readPixels(0, 0, res, res, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let y = 0; y < res; y++) { const src = (res - 1 - y) * res * 4, dst = i * n * 3 + y * res * 3;
+        for (let xx = 0; xx < res; xx++) { out[dst + xx * 3] = px[src + xx * 4]; out[dst + xx * 3 + 1] = px[src + xx * 4 + 1]; out[dst + xx * 3 + 2] = px[src + xx * 4 + 2]; } }
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let bin = ''; for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+    return btoa(bin);
+  },
+};
+try { const [k, s] = parseHash(); style = s; build(7, k || 'jungle'); setStyle(s); if (!HEADLESS) requestAnimationFrame(frame); window.FM.ready = true; }
 catch (err) { $('screen').innerHTML = '<div class="err"></div>'; $('screen').firstChild.textContent = 'The world could not start: ' + err.message; }
 }
 </script>

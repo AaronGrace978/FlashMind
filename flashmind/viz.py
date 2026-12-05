@@ -50,7 +50,7 @@ def _row(label, frames, cols):
 
 def visualize(models, out_dir: Path, ctx: int, device, seeds=(TEST_SEED0, TEST_SEED0 + 1), world="2d", res=64):
     """Writes dreams.png (still grid) and dreams.gif (animation) to out_dir."""
-    PLAN, plan_text = PLANS[world]
+    PLAN, plan_text = PLANS["2d" if world == "2d" else "3d"]
     models = [m for m in models if m.name != "copy-last"]
     cols = [0, 4, 9, 14, 19, 24, 29, 34, 39]
     blocks, gif_frames = [], []
@@ -81,9 +81,12 @@ def visualize(models, out_dir: Path, ctx: int, device, seeds=(TEST_SEED0, TEST_S
     return out_dir / "dreams.png", out_dir / "dreams.gif"
 
 
-def world_tour(out: Path, world: str = "3d", res: int = 128, seeds=(TEST_SEED0, TEST_SEED0 + 7), steps: int = 90):
+def world_tour(out: Path, world: str = "3d", res: int = 128, seeds=None, steps: int = 90):
     """A walk through held-out worlds (no models involved): tour.gif and a still strip tour.png."""
     frames = []
+    if seeds is None:   # web worlds: one walk per biome; the others: two walks
+        seeds = range(TEST_SEED0, TEST_SEED0 + 8) if world.startswith("webgl") else (TEST_SEED0, TEST_SEED0 + 7)
+        steps = 24 if world.startswith("webgl") else steps
     for seed in seeds:
         w = make_world(world, seed, res)
         policy = StickyPolicy(np.random.default_rng(seed), stick=0.9, retrace=0.0)
