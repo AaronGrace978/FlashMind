@@ -61,6 +61,18 @@ def _episode(args):
     return frames, actions, states
 
 
+def _progress(it, n, world):
+    """Collect episodes, printing a line every ~5% (rendering web worlds takes a while)."""
+    import time
+    out, t0, every = [], time.time(), max(1, n // 20)
+    for i, e in enumerate(it, 1):
+        out.append(e)
+        if n >= 20 and (i % every == 0 or i == n):
+            el = time.time() - t0
+            print(f"  rendering {world}: {i}/{n} worlds, {el / 60:.0f} min so far, ~{el / i * (n - i) / 60:.0f} min left", flush=True)
+    return out
+
+
 def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None):
     seeds = list(seeds)
     jobs = [(world, int(s), steps, res) for s in seeds]
@@ -69,9 +81,9 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     if workers > 1 and len(seeds) >= 8:
         ctx = mp.get_context("spawn") if world.startswith("webgl") else None   # each worker starts its own browser
         with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
-            eps = list(pool.map(_episode, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
+            eps = _progress(pool.map(_episode, jobs, chunksize=max(1, min(8, len(jobs) // (workers * 8)))), len(jobs), world)
     else:
-        eps = [_episode(j) for j in jobs]
+        eps = _progress(map(_episode, jobs), len(jobs), world)
     return {
         "frames": np.stack([e[0] for e in eps]),
         "actions": np.stack([e[1] for e in eps]),
