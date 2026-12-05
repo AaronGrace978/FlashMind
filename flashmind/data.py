@@ -1,8 +1,9 @@
-"""Record episodes (frames, actions, exact state), split by world seed. Works for the 2D and 3D worlds."""
+"""Record episodes (frames, actions, exact state), split by world seed. Works for the 2D, 3D and Godot worlds."""
 from __future__ import annotations
 
 import multiprocessing as mp
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import numpy as np
 from .sim import RES, DinoWorld, StickyPolicy
 
 TRAIN_SEED0, VAL_SEED0, TEST_SEED0 = 0, 1_000_000, 2_000_000
-WORLDS = ("2d", "3d", "webgl")   # webgl ids carry a look and biomes: webgl:<look>:<biomes>
+WORLDS = ("2d", "3d", "webgl", "godot")   # webgl ids carry a look and biomes: webgl:<look>:<biomes>
 
 
 def make_world(kind: str, seed: int, res: int = RES):
@@ -26,6 +27,9 @@ def make_world(kind: str, seed: int, res: int = RES):
         from .webworld import WebWorld, parse
         look, biomes = parse(kind)
         return WebWorld(seed, res=res, look=look, biomes=biomes)
+    if kind == "godot":
+        from .godot_env import GodotWorld
+        return GodotWorld(seed, res=res)
     raise ValueError(f"unknown world {kind!r}, expected one of {WORLDS}")
 
 
@@ -66,12 +70,25 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     jobs = [(world, int(s), steps, res) for s in seeds]
     cpus = os.cpu_count() or 1
     workers = workers or min(len(seeds), cpus)
+    every = max(1, len(jobs) // 20)
+    t0 = time.time()
+
+    def tick(i):
+        if len(jobs) >= 40 and (i + 1) % every == 0:
+            el = time.time() - t0
+            print(f"  recorded {i + 1}/{len(jobs)} {world} episodes  ({el / 60:.1f} min, "
+                  f"eta {el / (i + 1) * (len(jobs) - i - 1) / 60:.1f} min)", flush=True)
+    eps = []
     if workers > 1 and len(seeds) >= 8:
         ctx = mp.get_context("spawn") if world.startswith("webgl") else None   # each worker starts its own browser
         with ProcessPoolExecutor(workers, mp_context=ctx) as pool:
-            eps = list(pool.map(_episode, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
+            for i, e in enumerate(pool.map(_episode, jobs, chunksize=max(1, min(4, len(jobs) // (workers * 8))))):
+                eps.append(e)
+                tick(i)
     else:
-        eps = [_episode(j) for j in jobs]
+        for i, j in enumerate(jobs):
+            eps.append(_episode(j))
+            tick(i)
     return {
         "frames": np.stack([e[0] for e in eps]),
         "actions": np.stack([e[1] for e in eps]),

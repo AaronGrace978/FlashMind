@@ -1,5 +1,5 @@
-"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,visualize,all}
-       [--world 2d|3d] [--preset quick|full|a100] [--res 64|128]
+"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,evaluate-recorded,visualize,all}
+       [--world 2d|3d|godot] [--preset quick|full|a100] [--res 64|128]
 
 `all` skips any stage whose output already exists (use --fresh to redo), and training
 resumes from its last checkpoint, so re-running after a Colab disconnect continues.
@@ -33,7 +33,7 @@ def device():
 
 
 def gates_for(world: str):
-    if world == "3d" or world.startswith("webgl"):
+    if world in ("3d", "godot") or world.startswith("webgl"):
         from . import gates3d as g
     else:
         from . import gates as g
@@ -116,23 +116,29 @@ def results_table(results: dict, meta: str) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["data", "train-vae", "train-core", "train-core-shuffled",
-                                       "train-diffusion", "evaluate", "visualize", "tour", "all"])
+                                       "train-diffusion", "evaluate", "evaluate-recorded", "visualize", "tour", "all"])
     p.add_argument("--world", choices=WORLDS, default="2d")
     p.add_argument("--preset", choices=list(PRESETS), default="full")
     p.add_argument("--quick", action="store_true", help="same as --preset quick")
-    p.add_argument("--res", type=int, default=64, help="frame size; the 3D world also renders 128")
+    p.add_argument("--res", type=int, default=64, help="frame size; the 3D and Godot worlds also render 128")
     p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
     p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
     p.add_argument("--look", default="hd", help="webgl only: hd, lowpoly, cel, paper or comic")
     p.add_argument("--biomes", default="all", help="webgl only: all, or a list such as jungle,snow,city")
+    p.add_argument("--train-worlds", type=int, default=None, help="override the preset's number of training worlds")
+    p.add_argument("--val-worlds", type=int, default=None, help="override the preset's number of validation worlds")
+    p.add_argument("--test-worlds", type=int, default=None, help="override the preset's number of held-out test worlds")
     args = p.parse_args()
     if args.world == "webgl":
         from .webworld import parse, world_id
         args.world = world_id(args.look, args.biomes)
         parse(args.world)                                       # fail early on a typo
     preset = "quick" if args.quick else args.preset
-    cfg = PRESETS[preset]
+    cfg = dict(PRESETS[preset])
+    for key in ("train", "val", "test"):
+        if getattr(args, f"{key}_worlds") is not None:
+            cfg[key] = getattr(args, f"{key}_worlds")
     dev = device()
     if dev.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -189,6 +195,22 @@ def main():
     train = None
     if cmd in ("evaluate", "all"):
         evaluate(runs, cfg["test"], dev, args.world, args.res)
+    if cmd == "evaluate-recorded":
+        # no engine needed: scores models on recorded held-out episodes (val.npz, or test.npz if present)
+        from .recorded import dreams_recorded, evaluate_recorded, results_table as recorded_table
+        torch.manual_seed(0)
+        split = data_dir / "test.npz" if (data_dir / "test.npz").exists() else data_dir / "val.npz"
+        held = load(split)
+        models = load_models(runs, dev)
+        res_ = held["frames"].shape[2]
+        results = evaluate_recorded(models, held, CTX, dev, episodes=cfg["test"])
+        meta = (f"{args.world} world · {res_}x{res_} · recorded held-out episodes: {min(cfg['test'], len(held['frames']))}"
+                f" from {split.name} · device: {dev}")
+        (runs / "results_recorded.json").write_text(json.dumps({"world": args.world, "res": res_, "results": results}, indent=2))
+        (runs / "results_recorded.md").write_text(recorded_table(results, meta))
+        print("\n" + recorded_table(results, meta))
+        for path in dreams_recorded(models, held, CTX, dev, runs):
+            print(f"wrote {path}")
     if cmd in ("visualize", "all"):
         from .viz import visualize
         torch.manual_seed(0)

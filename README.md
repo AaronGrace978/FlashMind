@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"></a>
+  <a href="https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_godot_colab.ipynb"><img src="https://img.shields.io/badge/Colab-Godot%204%20notebook-478cbf?logo=googlecolab&logoColor=white" alt="Open the Godot 4 notebook in Colab"></a>
   <a href="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml"><img src="https://github.com/AaronGrace978/FlashMind/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776ab" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/PyTorch-2.2%2B-ee4c2c" alt="PyTorch 2.2+">
@@ -57,6 +58,26 @@ can be redrawn exactly for scoring. Pick the look and the biomes:
 pip install -e .[dev] playwright && python -m playwright install --with-deps chromium
 python -m flashmind.cli all --world webgl --look hd --biomes all --preset full --res 128
 python -m flashmind.cli tour --world webgl --look paper            # a walk through every biome, no training
+```
+
+### Godot 4 worlds
+
+<p align="center"><img src="godot/docs/concept.webp" alt="Design concept for the Godot 4 backend" width="100%"></p>
+<p align="center"><sub>Design concept (a mock-up of where it is going, not measured results).</sub></p>
+
+**FlashMind Godot** (`godot/`) is the same first-person world built as a real Godot 4 scene: low-poly pines,
+glowing crystal clusters, a mirror-like lake, snowy ranges, real-time shadows and lush grass. It follows the
+World3D rules exactly (same map, actions and blocking), and Godot serves frames to Python over TCP, so
+`--world godot` works with the recorder, the gates and the models. Design, protocol and play mode: [godot/README.md](godot/README.md).
+
+<a href="https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_godot_colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open the Godot 4 notebook in Colab"></a>
+**Godot 4 notebook:** pick a GPU runtime (a T4 is fine) and **Run all**. It installs Godot, records worlds,
+trains, scores and saves everything to Google Drive.
+
+```bash
+godot --path godot                                         # play: W/S forward/back, A/D turn
+godot --path godot -- --server --port 7777 &               # serve frames (scripts/godot_server.sh on headless boxes)
+python -m flashmind.cli all --world godot --preset full --res 128
 ```
 
 There are also two simpler worlds in pure numpy that need no browser:
