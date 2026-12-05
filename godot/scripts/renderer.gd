@@ -26,6 +26,8 @@ var sky_mat: ShaderMaterial
 var scenes := {}                               # seed -> world scene
 var order: Array[int] = []                     # least recently used first
 var current = null                             # world scene being shown
+var flip_v := false                            # read-back comes out upside down (some GL drivers)
+var _calibrated := false
 
 
 func _ready() -> void:
@@ -140,7 +142,33 @@ func place_smooth(pos: Vector3, yaw: float) -> void:
 	current.skyline.position = Vector3(pos.x, 0.0, pos.z)
 
 
+func calibrate() -> void:
+	## Draw white over the top half of a tiny viewport and read it back: if the white
+	## comes back at the bottom, this renderer's read-back is upside down.
+	var sv := SubViewport.new()
+	sv.size = Vector2i(8, 8)
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.size = Vector2(8, 8)
+	sv.add_child(bg)
+	var top := ColorRect.new()
+	top.color = Color.WHITE
+	top.size = Vector2(8, 4)
+	sv.add_child(top)
+	add_child(sv)
+	await RenderingServer.frame_post_draw
+	var img := sv.get_texture().get_image()
+	flip_v = img.get_pixel(4, 1).v < 0.5 and img.get_pixel(4, 6).v > 0.5
+	_calibrated = true
+	print("renderer: %s, read-back %s" % [RenderingServer.get_current_rendering_method(),
+			"flipped (corrected)" if flip_v else "upright"])
+	sv.queue_free()
+
+
 func render(data: WorldData, pose: Array, collected: PackedByteArray, res: int) -> Image:
+	if not _calibrated:
+		await calibrate()
 	show_world(data)
 	place(pose, collected)
 	var sv := viewport as SubViewport
@@ -151,6 +179,8 @@ func render(data: WorldData, pose: Array, collected: PackedByteArray, res: int) 
 	await RenderingServer.frame_post_draw
 	var img := sv.get_texture().get_image()
 	img.convert(Image.FORMAT_RGB8)
+	if flip_v:
+		img.flip_y()
 	if img.get_width() != res:
 		img.resize(res, res, Image.INTERPOLATE_LANCZOS)
 	return img

@@ -51,6 +51,7 @@ func set_collected(collected: PackedByteArray) -> void:
 static func _vc_material(rough := 0.9, cull := BaseMaterial3D.CULL_DISABLED) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true        # our colours are sRGB (as picked); without this they render washed out
 	m.roughness = rough
 	m.cull_mode = cull
 	return m

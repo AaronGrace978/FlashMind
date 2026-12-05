@@ -57,7 +57,8 @@ func _handle(line: String) -> void:
 	var op := str(req.get("op", ""))
 	if op == "hello":
 		_reply({"ok": true, "protocol": PROTOCOL, "engine": "Godot " + Engine.get_version_info()["string"],
-				"map": WorldData.MAP, "step": WorldData.STEP, "headings": WorldData.HEADINGS})
+				"map": WorldData.MAP, "step": WorldData.STEP, "headings": WorldData.HEADINGS,
+				"renderer": RenderingServer.get_current_rendering_method()})
 		return
 	if op == "bye":
 		peer.disconnect_from_host()
