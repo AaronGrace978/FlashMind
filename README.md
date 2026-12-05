@@ -1,6 +1,11 @@
 # FlashMind
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb)
+| Python worlds (2D / 3D) | Godot 4 worlds |
+|---|---|
+| [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/main/notebooks/flashmind_colab.ipynb) | [![Open the Godot 4 notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/claude/godot4-backend/notebooks/flashmind_godot_colab.ipynb) |
+
+![The Godot 4 backend: design concept](godot/docs/concept.webp)
+<sub>Godot 4 backend, design concept (a mock-up, not measured results). See [godot/README.md](godot/README.md).</sub>
 
 Small, playable, action-conditioned world models that are measured honestly.
 

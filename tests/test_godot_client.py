@@ -76,3 +76,17 @@ def test_server_errors_are_reported():
 def test_missing_server_says_how_to_start_one():
     with pytest.raises(GodotError, match="--server"):
         GodotClient("127.0.0.1:1")
+
+
+def test_recorded_evaluation_needs_no_engine(tmp_path):
+    """Scores and pictures from recordings alone (what the Colab notebook runs for Godot data)."""
+    import torch
+    from flashmind.models import CopyLast
+    from flashmind.recorded import dreams_recorded, evaluate_recorded, results_table
+    data = record([2_000_000, 2_000_001], steps=12, world="3d", res=32, workers=1)
+    r = evaluate_recorded([CopyLast()], data, ctx=4, device=torch.device("cpu"), horizons=(1, 4, 8))
+    cl = r["copy-last"]
+    assert cl["mse@8"] >= 0 and abs(cl["action_gap@8"]) < 1e-9      # copy-last ignores actions entirely
+    assert "copy-last" in results_table(r, "meta")
+    png, gif = dreams_recorded([CopyLast()], data, 4, torch.device("cpu"), tmp_path, steps=8)
+    assert png.exists() and gif.exists()

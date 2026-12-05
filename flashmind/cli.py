@@ -1,4 +1,4 @@
-"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,visualize,all}
+"""python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,evaluate-recorded,visualize,all}
        [--world 2d|3d|godot] [--preset quick|full|a100] [--res 64|128]
 
 `all` skips any stage whose output already exists (use --fresh to redo), and training
@@ -116,7 +116,7 @@ def results_table(results: dict, meta: str) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["data", "train-vae", "train-core", "train-core-shuffled",
-                                       "train-diffusion", "evaluate", "visualize", "all"])
+                                       "train-diffusion", "evaluate", "evaluate-recorded", "visualize", "all"])
     p.add_argument("--world", choices=WORLDS, default="2d")
     p.add_argument("--preset", choices=list(PRESETS), default="full")
     p.add_argument("--quick", action="store_true", help="same as --preset quick")
@@ -177,6 +177,22 @@ def main():
     train = None
     if cmd in ("evaluate", "all"):
         evaluate(runs, cfg["test"], dev, args.world, args.res)
+    if cmd == "evaluate-recorded":
+        # no engine needed: scores models on recorded held-out episodes (val.npz, or test.npz if present)
+        from .recorded import dreams_recorded, evaluate_recorded, results_table as recorded_table
+        torch.manual_seed(0)
+        split = data_dir / "test.npz" if (data_dir / "test.npz").exists() else data_dir / "val.npz"
+        held = load(split)
+        models = load_models(runs, dev)
+        res_ = held["frames"].shape[2]
+        results = evaluate_recorded(models, held, CTX, dev, episodes=cfg["test"])
+        meta = (f"{args.world} world · {res_}x{res_} · recorded held-out episodes: {min(cfg['test'], len(held['frames']))}"
+                f" from {split.name} · device: {dev}")
+        (runs / "results_recorded.json").write_text(json.dumps({"world": args.world, "res": res_, "results": results}, indent=2))
+        (runs / "results_recorded.md").write_text(recorded_table(results, meta))
+        print("\n" + recorded_table(results, meta))
+        for path in dreams_recorded(models, held, CTX, dev, runs):
+            print(f"wrote {path}")
     if cmd in ("visualize", "all"):
         from .viz import visualize
         torch.manual_seed(0)

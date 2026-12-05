@@ -1,5 +1,11 @@
 # FlashMind · Godot 4 backend
 
+[![Open the Godot notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/AaronGrace978/FlashMind/blob/claude/godot4-backend/notebooks/flashmind_godot_colab.ipynb) &nbsp;**Train on Godot frames in Colab** (A100), from a dataset you record with Godot.
+
+![Design concept: the Godot world on the left, ground truth vs the model's dream and the gates on the right](docs/concept.webp)
+
+<sub>Design concept (a mock-up of where this is going, not measured results). Real frames come from `--selftest` and play mode, and real scores from the notebook.</sub>
+
 The FlashMind world as a real 3D scene in Godot 4: low-poly pines, glowing crystal
 clusters, lakes that reflect the sky, snow-capped mountain ranges, soft real-time
 shadows. It follows **exactly the same rules as `World3D`** (`flashmind/sim3d.py`),
@@ -16,6 +22,35 @@ so the models, the data recorder and the 3D gates run unchanged with `--world go
 
 Every world comes from its seed. Rendering is deterministic (nothing animates, no
 temporal effects), so the gates can render any candidate pose and compare.
+
+![Top-down maps made by the world generator: lakes, beaches, pines, crystals and the start pose](docs/layouts.png)
+
+## Design
+
+![Architecture: Godot owns the rules and the look, Python owns the models; they talk over TCP](docs/architecture.svg)
+
+* **Godot is the ground truth.** `world_data.gd` makes the layout from the seed and applies the rules;
+  `world_scene.gd` and `renderer.gd` only draw it. The rules are the same as World3D's, so nothing in the
+  models or gates changes.
+* **Stateless server.** Every request carries the seed, pose and collected crystals. `clone()` costs nothing
+  and the gates can render any candidate pose, which is what the probe needs.
+* **One renderer per connection.** Recorder worker processes each open a connection and render in parallel.
+* **Deterministic frames.** No animation, TAA or volumetrics; the sky is processed in one go. `--selftest`
+  checks that the same pose gives the same bytes.
+
+## Train it on Colab
+
+![Workflow: record on your PC, upload to Drive, train on a Colab A100, run the full gates on your PC](docs/workflow.svg)
+
+Colab has no display or Vulkan for Godot, so recording happens on your machine and training on Colab:
+
+1. Record: `scripts/godot_server.sh 7777 &` then `python -m flashmind.cli data --world godot --preset a100 --res 128 --data godot_128`
+2. Upload the `godot_128` folder to Drive as `MyDrive/FlashMind/datasets/godot_128`.
+3. Open [`notebooks/flashmind_godot_colab.ipynb`](../notebooks/flashmind_godot_colab.ipynb) with the button above and Run all.
+   It trains the four models, scores them on held-out recorded worlds (frame error, how much they use the actions, cost)
+   and draws the recording next to each model's dream.
+4. Full gates (control, position, round trips, look-back) where Godot runs:
+   `python -m flashmind.cli evaluate --world godot --data godot_128 --runs <runs folder from Drive>`
 
 ## Run it
 
@@ -92,6 +127,7 @@ the whole state each time, which is what makes `clone()` free.
 | `scripts/play.gd` | play mode with the debug HUD |
 | `scripts/selftest.gd` | checks |
 | `shaders/sky.gdshader` | sky gradient, sun and clouds |
+| `docs/` | concept image, diagrams, `layouts.png` (`python scripts/draw_godot_docs.py`) |
 
 Note: the Godot world has the same rules as `World3D` but its own layout generator, so
 seed 3 in Godot is a different meadow from seed 3 in `World3D`. Compare models within
