@@ -1,28 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="230" viewBox="0 0 1100 230" font-family="Segoe UI, Helvetica, Arial, sans-serif">
   <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7ee0a1"/></marker></defs>
   <rect width="1100" height="230" rx="14" fill="#12161d"/>
-  <text x="550" y="34" fill="#e6edf5" font-size="19" text-anchor="middle" font-weight="600">Godot frames in, trained world model out</text>
+  <text x="550" y="34" fill="#e6edf5" font-size="19" text-anchor="middle" font-weight="600">Run all in Colab: Godot worlds in, trained world model out</text>
   <g font-size="14">
     <rect x="24" y="60" width="240" height="140" rx="10" fill="#1c2430" stroke="#3b82f6" stroke-width="2"/>
-    <text x="44" y="90" fill="#93c5fd" font-size="16" font-weight="600">1 · Record (your PC)</text>
-    <text x="44" y="118" fill="#cbd5e1">Godot server + GPU</text>
-    <text x="44" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">cli data --world godot</text>
-    <text x="44" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  --res 128 --data godot_128</text>
+    <text x="44" y="90" fill="#93c5fd" font-size="16" font-weight="600">1 · Start Godot</text>
+    <text x="44" y="118" fill="#cbd5e1">Godot 4.3 + virtual display</text>
+    <text x="44" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">Forward+ or Compatibility</text>
+    <text x="44" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  first frame shown</text>
     <rect x="296" y="60" width="240" height="140" rx="10" fill="#1c2430" stroke="#eab308" stroke-width="2"/>
-    <text x="316" y="90" fill="#fde047" font-size="16" font-weight="600">2 · Upload</text>
-    <text x="316" y="118" fill="#cbd5e1">Google Drive</text>
-    <text x="316" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">MyDrive/FlashMind/</text>
-    <text x="316" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  datasets/godot_128</text>
+    <text x="316" y="90" fill="#fde047" font-size="16" font-weight="600">2 · Record</text>
+    <text x="316" y="118" fill="#cbd5e1">as many worlds as fit</text>
+    <text x="316" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">RECORD_MINUTES, saved</text>
+    <text x="316" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  to Google Drive</text>
     <rect x="568" y="60" width="240" height="140" rx="10" fill="#1c2430" stroke="#f97316" stroke-width="2"/>
-    <text x="588" y="90" fill="#fdba74" font-size="16" font-weight="600">3 · Train (Colab A100)</text>
-    <text x="588" y="118" fill="#cbd5e1">flashmind_godot_colab</text>
+    <text x="588" y="90" fill="#fdba74" font-size="16" font-weight="600">3 · Train (A100)</text>
+    <text x="588" y="118" fill="#cbd5e1">resumes after disconnects</text>
     <text x="588" y="142" fill="#a9b6c6">VAE · GRU · shuffled · diffusion</text>
     <text x="588" y="162" fill="#a9b6c6">scores + dreams → Drive</text>
     <rect x="840" y="60" width="236" height="140" rx="10" fill="#1c2430" stroke="#22c55e" stroke-width="2"/>
-    <text x="860" y="90" fill="#86efac" font-size="16" font-weight="600">4 · Full gates (PC)</text>
-    <text x="860" y="118" fill="#cbd5e1">control · rollout · memory</text>
-    <text x="860" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">cli evaluate --world godot</text>
-    <text x="860" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  --runs &lt;runs folder&gt;</text>
+    <text x="860" y="90" fill="#86efac" font-size="16" font-weight="600">4 · Score</text>
+    <text x="860" y="118" fill="#cbd5e1">frame error · action gap</text>
+    <text x="860" y="142" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">probe gates vs Godot</text>
+    <text x="860" y="162" fill="#a9b6c6" font-family="Consolas, monospace" font-size="12.5">  dreams → Drive</text>
   </g>
   <line x1="266" y1="130" x2="292" y2="130" stroke="#7ee0a1" stroke-width="2.5" marker-end="url(#ar)"/>
   <line x1="538" y1="130" x2="564" y2="130" stroke="#7ee0a1" stroke-width="2.5" marker-end="url(#ar)"/>

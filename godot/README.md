@@ -40,17 +40,20 @@ temporal effects), so the gates can render any candidate pose and compare.
 
 ## Train it on Colab
 
-![Workflow: record on your PC, upload to Drive, train on a Colab A100, run the full gates on your PC](docs/workflow.svg)
+![Workflow: Run all installs Godot, records worlds, trains on the A100 and scores the models, all inside Colab](docs/workflow.svg)
 
-Colab has no display or Vulkan for Godot, so recording happens on your machine and training on Colab:
+Open [`notebooks/flashmind_godot_colab.ipynb`](../notebooks/flashmind_godot_colab.ipynb) with the button above,
+choose an **A100 (High-RAM)** runtime and **Run all**. Nothing to install or upload:
 
-1. Record: `scripts/godot_server.sh 7777 &` then `python -m flashmind.cli data --world godot --preset a100 --res 128 --data godot_128`
-2. Upload the `godot_128` folder to Drive as `MyDrive/FlashMind/datasets/godot_128`.
-3. Open [`notebooks/flashmind_godot_colab.ipynb`](../notebooks/flashmind_godot_colab.ipynb) with the button above and Run all.
-   It trains the four models, scores them on held-out recorded worlds (frame error, how much they use the actions, cost)
-   and draws the recording next to each model's dream.
-4. Full gates (control, position, round trips, look-back) where Godot runs:
-   `python -m flashmind.cli evaluate --world godot --data godot_128 --runs <runs folder from Drive>`
+1. it installs Godot 4.3 and a virtual display, starts the server (Forward+ if Vulkan works, else the
+   OpenGL Compatibility renderer) and shows the first frame,
+2. measures how fast Godot records, then records as many worlds as fit in `RECORD_MINUTES`,
+3. trains the four models on the GPU (resumable),
+4. scores them on held-out worlds (frame error, action gap, cost) and runs the full probe gates against Godot.
+
+Data, checkpoints and results go to `MyDrive/FlashMind`; Run all again after a disconnect and it carries on.
+Godot renders on Colab's CPU (no screen for the GPU), so recording is the slow part; on your own machine with a
+GPU, `python -m flashmind.cli data --world godot` is much faster.
 
 ## Run it
 

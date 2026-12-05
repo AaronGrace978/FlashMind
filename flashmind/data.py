@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -54,11 +55,24 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     seeds = list(seeds)
     jobs = [(world, int(s), steps, res) for s in seeds]
     workers = workers or min(len(seeds), os.cpu_count() or 1)
+    every = max(1, len(jobs) // 20)
+    t0 = time.time()
+
+    def tick(i):
+        if len(jobs) >= 40 and (i + 1) % every == 0:
+            el = time.time() - t0
+            print(f"  recorded {i + 1}/{len(jobs)} {world} episodes  ({el / 60:.1f} min, "
+                  f"eta {el / (i + 1) * (len(jobs) - i - 1) / 60:.1f} min)", flush=True)
+    eps = []
     if workers > 1 and len(seeds) >= 8:
         with ProcessPoolExecutor(workers) as pool:
-            eps = list(pool.map(_episode, jobs, chunksize=max(1, len(jobs) // (workers * 8))))
+            for i, e in enumerate(pool.map(_episode, jobs, chunksize=max(1, min(4, len(jobs) // (workers * 8))))):
+                eps.append(e)
+                tick(i)
     else:
-        eps = [_episode(j) for j in jobs]
+        for i, j in enumerate(jobs):
+            eps.append(_episode(j))
+            tick(i)
     return {
         "frames": np.stack([e[0] for e in eps]),
         "actions": np.stack([e[1] for e in eps]),

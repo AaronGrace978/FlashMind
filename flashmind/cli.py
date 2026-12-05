@@ -124,9 +124,15 @@ def main():
     p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
     p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
+    p.add_argument("--train-worlds", type=int, default=None, help="override the preset's number of training worlds")
+    p.add_argument("--val-worlds", type=int, default=None, help="override the preset's number of validation worlds")
+    p.add_argument("--test-worlds", type=int, default=None, help="override the preset's number of held-out test worlds")
     args = p.parse_args()
     preset = "quick" if args.quick else args.preset
-    cfg = PRESETS[preset]
+    cfg = dict(PRESETS[preset])
+    for key in ("train", "val", "test"):
+        if getattr(args, f"{key}_worlds") is not None:
+            cfg[key] = getattr(args, f"{key}_worlds")
     dev = device()
     if dev.type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
