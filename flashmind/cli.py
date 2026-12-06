@@ -169,7 +169,7 @@ def main():
         return True
 
     if todo("data", data_dir / "train.npz"):
-        make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res)
+        make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res, fresh=args.fresh)
     train = None
 
     def train_data():

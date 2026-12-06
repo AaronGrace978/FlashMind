@@ -65,8 +65,11 @@ def _episode(args):
     return frames, actions, states
 
 
-def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None):
+def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | None = None, progress: bool = True):
     seeds = list(seeds)
+    if world.startswith("webgl"):
+        from .webworld import choose_backend
+        choose_backend()                         # once, in this process: every worker then uses the same renderer
     jobs = [(world, int(s), steps, res) for s in seeds]
     cpus = os.cpu_count() or 1
     workers = workers or min(len(seeds), cpus)
@@ -74,7 +77,7 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     t0 = time.time()
 
     def tick(i):
-        if len(jobs) >= 40 and (i + 1) % every == 0:
+        if progress and len(jobs) >= 40 and (i + 1) % every == 0:
             el = time.time() - t0
             print(f"  recorded {i + 1}/{len(jobs)} {world} episodes  ({el / 60:.1f} min, "
                   f"eta {el / (i + 1) * (len(jobs) - i - 1) / 60:.1f} min)", flush=True)
@@ -98,13 +101,49 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     }
 
 
-def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", res: int = RES) -> None:
+def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", res: int = RES,
+                chunk: int = 100, fresh: bool = False) -> None:
+    """Record the splits in chunks of worlds, each saved as it finishes, so a run that stops
+    (a Colab disconnect) picks up at the last saved chunk. val is written before train: the CLI
+    treats train.npz as the sign that the data stage is done."""
     out.mkdir(parents=True, exist_ok=True)
-    for name, seed0, n in (("train", TRAIN_SEED0, train), ("val", VAL_SEED0, val)):
-        data = record(range(seed0, seed0 + n), steps, world, res)
-        np.savez(out / f"{name}.npz", **data)
-        print(f"{name}: {n} {world} worlds x {steps} steps = {n * steps:,} transitions, "
-              f"{data['frames'].nbytes / 1e9:.2f} GB", flush=True)
+    parts = out / "parts"
+    for name, seed0, n in (("val", VAL_SEED0, val), ("train", TRAIN_SEED0, train)):
+        if (out / f"{name}.npz").exists() and not fresh:
+            print(f"{name}: {out / f'{name}.npz'} exists", flush=True)
+            continue
+        parts.mkdir(exist_ok=True)
+        files, t0, done = [], time.time(), 0
+        for start in range(seed0, seed0 + n, chunk):
+            f = parts / f"{name}_{start:08d}_{min(chunk, seed0 + n - start)}_{steps}.npz"
+            files.append(f)
+            end = min(start + chunk, seed0 + n)
+            if f.exists() and not fresh:
+                print(f"  {name}: worlds {start - seed0}-{end - seed0} already saved", flush=True)
+                continue
+            data = record(range(start, end), steps, world, res, progress=False)
+            tmp = f.with_name(f.stem + ".tmp.npz")
+            np.savez(tmp, **data)
+            tmp.replace(f)                               # a chunk is either whole or absent
+            done += end - start
+            el = time.time() - t0
+            print(f"  {name}: {end - seed0}/{n} worlds saved  ({el / 60:.1f} min, "
+                  f"eta {el / done * (seed0 + n - end) / 60:.1f} min)", flush=True)
+        if len(files) == 1:
+            files[0].replace(out / f"{name}.npz")
+        else:
+            got = [load(f) for f in files]
+            data = {k: np.concatenate([g[k] for g in got]) for k in ("frames", "actions", "states", "seeds")}
+            data["world"] = got[0]["world"]
+            np.savez(out / f"{name}.tmp.npz", **data)
+            (out / f"{name}.tmp.npz").replace(out / f"{name}.npz")
+            for f in files:
+                f.unlink()
+        with np.load(out / f"{name}.npz") as d:
+            gb = d["frames"].nbytes / 1e9
+        print(f"{name}: {n} {world} worlds x {steps} steps = {n * steps:,} transitions, {gb:.2f} GB", flush=True)
+    if parts.exists() and not any(parts.iterdir()):
+        parts.rmdir()
 
 
 def load(path: Path) -> dict:

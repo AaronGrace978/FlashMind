@@ -80,10 +80,11 @@ def main():
              "%cd /content/FlashMind\n"
              "!pip install -q -e .[dev] playwright\n"
              "!python -m playwright install --with-deps chromium > /dev/null 2>&1 && echo 'headless Chrome ready'\n"
+             "!apt-get install -y -qq libvulkan1 libegl1 > /dev/null 2>&1   # lets Chrome reach the GPU\n"
              "!nvidia-smi --query-gpu=name,memory.total --format=csv,noheader\n"
              "!python -m pytest -q --ignore=tests/test_webworld.py\n"
-             "# headless Chrome check: renders 100 frames of a WebGL world and reports the speed\n"
-             "!timeout 300 python -c \"import time; from flashmind.webworld import WebWorld; t=time.time(); w=WebWorld(0, res=64); print(f'Chrome OK: first world ready in {time.time()-t:.0f} s'); t=time.time(); [w.step(1) for _ in range(100)]; print(f'{100/(time.time()-t):.0f} frames/s per worker,', __import__('os').cpu_count(), 'workers')\" || echo 'CHROME CHECK FAILED: paste this output to Claude'"),
+             "# headless Chrome check: draws on the GPU when it really works there, else on the CPU; reports the speed\n"
+             "!timeout 600 python -m flashmind.webworld || echo 'CHROME CHECK FAILED: paste this output to Claude'"),
         md("## A walk through the worlds (before any training)\n\nHeld-out worlds the models never see, one per biome."),
         code("from IPython.display import Image as Img, Markdown, display\n"
              "!python -m flashmind.cli tour {FLAGS} --res {RES} --runs {RUNS}\n"

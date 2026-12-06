@@ -30,8 +30,17 @@ TIME = 12.0        # frozen animation time: wind, clouds and water hold still, s
 KINDS = ("jungle", "desert", "city", "snow", "volcano", "autumn", "alien", "island")
 LOOKS = ("hd", "lowpoly", "cel", "paper", "comic")
 HTML = Path(os.environ.get("FLASHMIND_WORLD_HTML", Path(__file__).resolve().parents[1] / "web" / "world.html"))
-CHROME_ARGS = os.environ.get("FLASHMIND_CHROME_ARGS",
-                             "--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist").split()
+CPU_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+# GPU routes for headless Chrome on a Linux machine with no display, tried in order.
+# Each is (name, Playwright channel, Chrome flags); "chromium" is full Chromium in new headless mode.
+GPU_ROUTES = [
+    ("gpu-vulkan", "chromium", ["--use-angle=vulkan", "--enable-features=Vulkan", "--disable-vulkan-surface",
+                                "--ignore-gpu-blocklist", "--enable-gpu"]),
+    ("gpu-egl", "chromium", ["--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu"]),
+]
+# FLASHMIND_GL: "auto" (try the GPU, fall back to the CPU), "gpu" (GPU or fail) or "cpu" (always the CPU)
+GL_MODE = os.environ.get("FLASHMIND_GL", "auto")
+SOFTWARE = ("swiftshader", "llvmpipe", "software", "softpipe")
 
 
 def parse(world_id: str):
@@ -54,21 +63,111 @@ def world_id(look: str = "hd", biomes: str = "all") -> str:
 _BROWSER = None
 
 
+def _has_nvidia() -> bool:
+    return os.path.exists("/dev/nvidia0") or os.path.exists("/dev/nvidiactl")
+
+
+def _gpu_setup() -> None:
+    """Colab ships NVIDIA's graphics libraries but not the small files that tell EGL and Vulkan where
+    they are (the same fix MuJoCo's Colab notebooks apply). Write them when missing and allowed."""
+    files = {"/usr/share/glvnd/egl_vendor.d/10_nvidia.json":
+             '{"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0"}}\n',
+             "/usr/share/vulkan/icd.d/nvidia_icd.json":
+             '{"file_format_version": "1.0.0", "ICD": {"library_path": "libGLX_nvidia.so.0", "api_version": "1.3"}}\n'}
+    for path, text in files.items():
+        try:
+            if not os.path.exists(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                Path(path).write_text(text)
+        except OSError:
+            pass
+
+
+def _launch(channel, args):
+    """Start a browser on the world page; returns (pw, browser, page, renderer)."""
+    from playwright.sync_api import sync_playwright
+    if not HTML.exists():
+        raise FileNotFoundError(f"world page not found: {HTML}")
+    pw = sync_playwright().start()
+    try:
+        exe = os.environ.get("FLASHMIND_CHROME")             # optional: a Chromium binary to use instead of Playwright's
+        kw = {"executable_path": exe} if exe else ({"channel": channel} if channel else {})
+        browser = pw.chromium.launch(args=args, **kw)
+        page = browser.new_page(viewport={"width": 256, "height": 256})
+        page.goto(HTML.as_uri() + "?headless")
+        page.wait_for_function("window.FM && window.FM.ready", timeout=120_000)
+        renderer = page.evaluate("""() => { const g = document.createElement('canvas').getContext('webgl2');
+            if (!g) return ''; const e = g.getExtension('WEBGL_debug_renderer_info');
+            return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER); }""")
+        return pw, browser, page, renderer
+    except Exception:
+        pw.stop()
+        raise
+
+
+def _routes():
+    cpu = ("cpu", None, CPU_ARGS)
+    if GL_MODE == "cpu":
+        return [cpu]
+    gpu = GPU_ROUTES if (_has_nvidia() or GL_MODE == "gpu") else []
+    return gpu if GL_MODE == "gpu" else gpu + [cpu]
+
+
+def _open(route):
+    name, channel, args = route
+    if name != "cpu":
+        _gpu_setup()
+    pw, browser, page, renderer = _launch(channel, args)
+    if name != "cpu" and (not renderer or any(s in renderer.lower() for s in SOFTWARE)):
+        browser.close()
+        pw.stop()
+        raise RuntimeError(f"{name} gave a software renderer: {renderer or 'none'}")
+    return pw, browser, page, renderer
+
+
+def choose_backend(verbose: bool = True) -> str:
+    """Pick how Chrome draws (GPU if it really works, else the CPU) once, and pass the choice to
+    worker processes through the environment, so a whole run uses one renderer."""
+    if os.environ.get("FLASHMIND_GL_ROUTE"):
+        return os.environ["FLASHMIND_GL_ROUTE"]
+    errors = []
+    for route in _routes():
+        try:
+            pw, browser, page, renderer = _open(route)
+        except Exception as e:
+            errors.append(f"{route[0]}: {str(e).splitlines()[0][:200]}")
+            continue
+        try:                                     # one real frame: a GPU that draws nothing is no use
+            d = page.evaluate("() => FM.load('jungle', 7)")
+            x, z, h = d["spawn"]
+            b64 = page.evaluate("([x, z, h]) => FM.render('jungle', 7, 'hd', 32, [[x, z, h, '']], 12)", [x, z, h])
+            std = float(np.frombuffer(base64.b64decode(b64), np.uint8).std())
+        except Exception as e:
+            std, renderer = 0.0, f"{renderer} ({str(e).splitlines()[0][:120]})"
+        browser.close()
+        pw.stop()
+        if std < 3:
+            errors.append(f"{route[0]}: blank test frame from {renderer}")
+            continue
+        os.environ["FLASHMIND_GL_ROUTE"] = route[0]
+        if verbose:
+            where = "GPU" if route[0] != "cpu" else "CPU (no working GPU route)" if _has_nvidia() else "CPU"
+            print(f"  WebGL worlds draw on the {where}: {renderer} [{route[0]}]", flush=True)
+            for e in errors:
+                print(f"    tried {e}", flush=True)
+        return route[0]
+    raise RuntimeError("headless Chrome could not draw the worlds: " + "; ".join(errors))
+
+
 def _page():
     global _BROWSER
     if _BROWSER is not None and _BROWSER[3] != os.getpid():   # inherited from a parent process: not ours to use
         _BROWSER = None
         _rules.cache_clear()
     if _BROWSER is None:
-        from playwright.sync_api import sync_playwright
-        if not HTML.exists():
-            raise FileNotFoundError(f"world page not found: {HTML}")
-        pw = sync_playwright().start()
-        exe = os.environ.get("FLASHMIND_CHROME")             # optional: a Chromium binary to use instead of Playwright's
-        browser = pw.chromium.launch(args=CHROME_ARGS, **({"executable_path": exe} if exe else {}))
-        page = browser.new_page(viewport={"width": 256, "height": 256})
-        page.goto(HTML.as_uri() + "?headless")
-        page.wait_for_function("window.FM && window.FM.ready", timeout=120_000)
+        name = choose_backend(verbose=False)
+        route = next(r for r in _routes() + [("cpu", None, CPU_ARGS)] if r[0] == name)
+        pw, browser, page, _ = _open(route)
         _BROWSER = (pw, browser, page, os.getpid())
         atexit.register(_close)
     return _BROWSER[2]
@@ -182,3 +281,16 @@ class WebWorld:
 
     def render_many(self, snaps) -> np.ndarray:
         return render_poses(self.kind, self.seed, self.look, self.res, snaps)
+
+
+if __name__ == "__main__":     # python -m flashmind.webworld: which renderer Chrome uses here, and how fast
+    import time
+    from .data import _episode
+    t = time.time()
+    choose_backend()
+    _episode(("webgl:hd:all", 0, 4, 64))
+    print(f"  Chrome OK: first world ready in {time.time() - t:.0f} s", flush=True)
+    t = time.time()
+    _episode(("webgl:hd:all", 1, 96, 64))
+    fps = 97 / (time.time() - t)
+    print(f"  {fps:.1f} frames/s per worker (one 96-step episode), {os.cpu_count()} workers", flush=True)
