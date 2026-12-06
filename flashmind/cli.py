@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .data import TEST_SEED0, WORLDS, load, make_splits, record
+from .data import STALE, TEST_SEED0, WORLDS, _renderer_world, check_frames, load, make_splits, record_checked
 from .models import CopyLast, DiffusionWorldModel, LatentGRUWorldModel, VAE
 from .models.diffusion import UNet
 from .models.latent_gru import LatentGRUCore
@@ -67,7 +67,7 @@ def evaluate(runs: Path, n_test: int, dev, world: str, res: int):
     torch.manual_seed(0)
     np.random.seed(0)
     g = gates_for(world)
-    test = record(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res)
+    test = record_checked(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res, where="test worlds")
     results = {}
     for model in load_models(runs, dev):
         print(f"\n== {model.name} ==", flush=True)
@@ -170,6 +170,10 @@ def main():
 
     if todo("data", data_dir / "train.npz"):
         make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res, fresh=args.fresh)
+    elif run_all and _renderer_world(args.world) and (data_dir / "train.npz").exists():
+        with np.load(data_dir / "train.npz") as d:          # data from an earlier run: make sure it is not blank
+            check_frames(d["frames"], f"existing {data_dir / 'train.npz'}", STALE)
+        print("checked the saved training data: frames are not blank", flush=True)
     train = None
 
     def train_data():

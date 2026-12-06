@@ -101,6 +101,67 @@ def record(seeds, steps: int, world: str = "2d", res: int = RES, workers: int | 
     }
 
 
+# ---- blank-frame guard -------------------------------------------------------------------------
+# Renderer worlds (webgl, godot) are drawn by a GPU driver that can fail silently and hand back
+# black or flat frames. Training on those wastes hours and scores every model the same, so every
+# recorded batch is checked before it is saved or used.
+BLANK_STD = 1.0        # a frame whose pixels vary less than this (0-255 scale) is blank
+BLANK_LIMIT = 0.05     # more than this share of blank frames means the renderer failed
+
+
+class BlankFramesError(RuntimeError):
+    pass
+
+
+def blank_share(frames: np.ndarray) -> float:
+    f = np.asarray(frames).reshape(-1, *np.shape(frames)[-3:])
+    if len(f) == 0:
+        return 0.0
+    step = max(1, len(f) // 4096)                      # a sample is enough, and keeps big splits fast
+    std = f[::step].reshape(len(f[::step]), -1).astype(np.float32).std(axis=1)
+    return float((std < BLANK_STD).mean())
+
+
+def check_frames(frames: np.ndarray, where: str, fix: str = "") -> None:
+    share = blank_share(frames)
+    if share > BLANK_LIMIT:
+        raise BlankFramesError(
+            f"{where}: {share:.0%} of the frames are blank (black or one flat colour), so the renderer "
+            f"failed and these frames are useless for training.{(' ' + fix) if fix else ''}")
+
+
+def _renderer_world(world: str) -> bool:
+    return world.startswith("webgl") or world == "godot"
+
+
+def record_checked(seeds, steps: int, world: str = "2d", res: int = RES, where: str = "recording", **kw):
+    """record(), then check the frames. A webgl world whose GPU drew blank frames is recorded
+    again on the CPU (SwiftShader), which is slower but reliable; the rest of the run stays on the CPU."""
+    data = record(seeds, steps, world, res, **kw)
+    if not _renderer_world(world):
+        return data
+    try:
+        check_frames(data["frames"], where)
+        return data
+    except BlankFramesError as e:
+        if not world.startswith("webgl") or os.environ.get("FLASHMIND_GL_ROUTE") == "cpu":
+            raise
+        print(f"  WARNING: {e}\n  The GPU route ({os.environ.get('FLASHMIND_GL_ROUTE')}) is drawing blank frames: "
+              "switching to the CPU for the rest of this run and redrawing.", flush=True)
+        from . import webworld
+        webworld._close()
+        webworld._rules.cache_clear()
+        os.environ["FLASHMIND_GL_ROUTE"] = "cpu"
+        data = record(seeds, steps, world, res, **kw)
+        check_frames(data["frames"], where, "Even the CPU renderer drew blank frames: check that "
+                     "web/world.html loads (python -m flashmind.webworld).")
+        return data
+
+
+STALE = ("Delete this data folder (and the matching runs folder, whose models were trained on it) "
+         "in Google Drive, then Run all again.")
+
+
 def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", res: int = RES,
                 chunk: int = 100, fresh: bool = False) -> None:
     """Record the splits in chunks of worlds, each saved as it finishes, so a run that stops
@@ -110,7 +171,11 @@ def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", 
     parts = out / "parts"
     for name, seed0, n in (("val", VAL_SEED0, val), ("train", TRAIN_SEED0, train)):
         if (out / f"{name}.npz").exists() and not fresh:
-            print(f"{name}: {out / f'{name}.npz'} exists", flush=True)
+            if _renderer_world(world):
+                with np.load(out / f"{name}.npz") as d:
+                    check_frames(d["frames"], f"existing {out / f'{name}.npz'}", STALE)
+            print(f"{name}: {out / f'{name}.npz'} exists (checked: not blank)" if _renderer_world(world)
+                  else f"{name}: {out / f'{name}.npz'} exists", flush=True)
             continue
         parts.mkdir(exist_ok=True)
         files, t0, done = [], time.time(), 0
@@ -119,9 +184,12 @@ def make_splits(out: Path, train: int, val: int, steps: int, world: str = "2d", 
             files.append(f)
             end = min(start + chunk, seed0 + n)
             if f.exists() and not fresh:
+                if _renderer_world(world):
+                    check_frames(load(f)["frames"], f"saved chunk {f}", STALE)
                 print(f"  {name}: worlds {start - seed0}-{end - seed0} already saved", flush=True)
                 continue
-            data = record(range(start, end), steps, world, res, progress=False)
+            data = record_checked(range(start, end), steps, world, res, where=f"{name} worlds {start - seed0}-{end - seed0}",
+                                  progress=False)
             tmp = f.with_name(f.stem + ".tmp.npz")
             np.savez(tmp, **data)
             tmp.replace(f)                               # a chunk is either whole or absent

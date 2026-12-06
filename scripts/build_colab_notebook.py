@@ -36,6 +36,9 @@ def main():
            "**Run all** again: finished stages are skipped and training resumes from its last checkpoint. "
            "When Google asks for permission, tick **every** box. If Drive won't mount, the notebook carries on without it "
            "and offers the results as a download at the end.\n\n"
+           "Worlds are drawn on the GPU when it works. Every chunk of data is checked as it is saved: if the GPU "
+           "draws blank (black) frames, that chunk is redrawn on the CPU and the run carries on there. If data saved "
+           "by an earlier run is blank, the run stops and says which folder to delete.\n\n"
            "*`WORLD = '3d'` or `'2d'` still trains on the older numpy worlds.*"),
         code("WORLD = 'webgl'       # 'webgl' (the beautiful worlds), or '3d' / '2d' (older numpy worlds)\n"
              "LOOK = 'hd'           # 'hd', 'paper', 'comic', 'cel' or 'lowpoly'   (webgl only)\n"
