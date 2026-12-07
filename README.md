@@ -124,6 +124,11 @@ The code is packed inside the notebook, so no token is needed. It installs headl
 then trains every model, runs the gates and draws each model's dream next to the real world.
 Checkpoints and results go to Google Drive; if Colab disconnects, **Run all** again and it picks up where it stopped.
 
+**Play inside the dream.** The last section of the notebook shows buttons (forward, back, turn, turn around, next world):
+you walk a world the models never saw, and each model's dream is drawn next to the real world after the same keys.
+To play a finished run without training again, set `PRESET` to that run, run the first three code cells, then jump to the play cell.
+Outside a notebook: `from flashmind.play import Session; s = Session(runs, "webgl:hd:all"); s.press("forward"); s.picture().save("now.png")`.
+
 ## Run it locally
 
 ```bash
@@ -186,7 +191,8 @@ Each step has to earn its place with an ablation on the gates.
 - [x] FlashMind Worlds: eight WebGL2 biomes in five looks (HD, low-poly, cel, paper, comic ink)
 - [ ] Full A100 comparison across several seeds
 - [x] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
-- [ ] Dream mode: export a trained model to ONNX and play it in the browser next to the real world
+- [x] Dream mode in the notebook: play a trained model next to the real world (`flashmind/play.py`)
+- [ ] Dream mode in the browser: export a trained model to ONNX and play it on the world page
 - [ ] Desktop app (Tauri)
 - [ ] Selective refinement: call the diffusion model only where the cheap model is unsure
 - [ ] Persistent memory, added only where round-trip tests fail

@@ -99,6 +99,20 @@ def main():
         code("display(Markdown(open(f'{RUNS}/results.md').read()))"),
         md("## What the models imagine\n\nTop row: the real world. Below it: each model's dream from the same key presses."),
         code("display(Img(f'{RUNS}/dreams.png'))\ndisplay(Img(f'{RUNS}/dreams.gif'))"),
+        md("## Play inside the dream\n\n"
+           "Press the buttons to walk a world the models never saw. The first panel is the real world; "
+           "the others are what each model imagines after the same keys. Try **turn around** twice: "
+           "does the starting view come back?\n\n"
+           "**To play without training again:** set `PRESET` to a run you already finished (for example `'a100'`), "
+           "run the first three code cells (settings, Drive, code), then skip straight to this cell. "
+           "Any GPU works, and even the CPU is fine for the GRU."),
+        code("try:\n"
+             "    from google.colab import output\n"
+             "    output.enable_custom_widget_manager()\n"
+             "except ImportError:\n"
+             "    pass\n"
+             "from flashmind.play import play\n"
+             "game = play(RUNS, 'webgl:' + LOOK + ':' + BIOMES if WEB else WORLD, res=RES)"),
         md("## Keep the results\n\nZips the checkpoints and results. Without Drive, the zip is downloaded to your computer."),
         code("import shutil\n"
              "zip_path = shutil.make_archive(f'/content/flashmind_{TAG}', 'zip', RUNS)\n"
