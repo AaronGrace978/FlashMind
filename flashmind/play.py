@@ -100,7 +100,7 @@ def play(runs, world: str, res: int = 64, models=None, seed: int | None = None):
         s.picture().save(buf, "PNG")
         screen.value = buf.getvalue()
         status.value = (f"<b>world {s.seed - PLAY_SEED0 + 1}</b> · {s.steps} steps since the start · "
-                        "top-left is the real world; the rest are each model's dream after the same keys")
+                        "the first picture is the real world; the rest are each model's dream after the same keys")
 
     def button(label, on_click, style=""):
         b = w.Button(description=label, button_style=style, layout=w.Layout(width="120px"))
