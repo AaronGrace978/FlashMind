@@ -9,6 +9,7 @@ In a notebook (Colab), `play(runs, world)` shows buttons; elsewhere use `Session
 from __future__ import annotations
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,9 @@ class Session:
     def __init__(self, runs: Path, world: str, res: int = 64, models=None, device=None, seed: int | None = None):
         from .cli import load_models
         self.kind, self.res = world, res
+        # The WebGL worlds drive headless Chrome through Playwright's sync API, which refuses to run inside
+        # a notebook's event loop. Every world call goes through one worker thread that has no loop.
+        self._pool = ThreadPoolExecutor(1, thread_name_prefix="flashmind-world")
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
         every = load_models(Path(runs), self.device)
         wanted = models if models is not None else [m.name for m in every if m.name != "copy-last"]
@@ -38,15 +42,18 @@ class Session:
             raise FileNotFoundError(f"no trained models in {runs} (looked for {wanted})")
         self.reset(seed)
 
+    def _w(self, fn, *args):
+        return self._pool.submit(fn, *args).result()
+
     def reset(self, seed: int | None = None) -> None:
         """Start a fresh held-out world; every model is warmed up on its first real frames."""
         self.seed = PLAY_SEED0 if seed is None else int(seed)
-        self.world = make_world(self.kind, self.seed, self.res)
+        self.world = self._w(make_world, self.kind, self.seed, self.res)
         policy = StickyPolicy(np.random.default_rng(self.seed))
-        frames, acts = [self.world.render()], []
+        frames, acts = [self._w(self.world.render)], []
         for _ in range(CTX - 1):
             acts.append(policy())
-            frames.append(self.world.step(acts[-1]))
+            frames.append(self._w(self.world.step, acts[-1]))
         ctx = to_tensor(np.stack(frames)[None], self.device)
         ctx_acts = torch.tensor([acts], device=self.device)
         for m in self.models:
@@ -61,7 +68,7 @@ class Session:
     @torch.no_grad()
     def press(self, key) -> None:
         a = KEYS[key] if isinstance(key, str) else int(key)
-        self.real = self.world.step(a)
+        self.real = self._w(self.world.step, a)
         act = torch.tensor([a], device=self.device)
         for m in self.models:
             self.dreams[m.name] = to_uint8(m.step(act))[0]
