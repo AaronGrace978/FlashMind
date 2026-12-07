@@ -15,6 +15,8 @@ import atexit
 import base64
 import math
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -61,6 +63,21 @@ def world_id(look: str = "hd", biomes: str = "all") -> str:
 
 # ---- one headless browser per process ----------------------------------------------------------
 _BROWSER = None
+_WORLD_THREAD = None
+
+
+def _owner():
+    return os.getpid(), threading.get_ident()
+
+
+def in_world_thread(fn, *args):
+    """Run fn on this process's one world thread. Playwright's sync API refuses to run inside a
+    notebook's event loop, and a browser can only be used from the thread that started it, so a
+    notebook (play mode) sends every world call here."""
+    global _WORLD_THREAD
+    if _WORLD_THREAD is None:
+        _WORLD_THREAD = ThreadPoolExecutor(1, thread_name_prefix="flashmind-world")
+    return _WORLD_THREAD.submit(fn, *args).result()
 
 
 def _has_nvidia() -> bool:
@@ -161,21 +178,21 @@ def choose_backend(verbose: bool = True) -> str:
 
 def _page():
     global _BROWSER
-    if _BROWSER is not None and _BROWSER[3] != os.getpid():   # inherited from a parent process: not ours to use
+    if _BROWSER is not None and _BROWSER[3] != _owner():   # another process or thread started it: not ours to use
         _BROWSER = None
         _rules.cache_clear()
     if _BROWSER is None:
         name = choose_backend(verbose=False)
         route = next(r for r in _routes() + [("cpu", None, CPU_ARGS)] if r[0] == name)
         pw, browser, page, _ = _open(route)
-        _BROWSER = (pw, browser, page, os.getpid())
+        _BROWSER = (pw, browser, page, _owner())
         atexit.register(_close)
     return _BROWSER[2]
 
 
 def _close():
     global _BROWSER
-    if _BROWSER is not None and _BROWSER[3] == os.getpid():
+    if _BROWSER is not None and _BROWSER[3] == _owner():
         try:
             _BROWSER[1].close()
             _BROWSER[0].stop()

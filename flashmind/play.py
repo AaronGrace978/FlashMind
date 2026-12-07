@@ -9,7 +9,6 @@ In a notebook (Colab), `play(runs, world)` shows buttons; elsewhere use `Session
 from __future__ import annotations
 
 import io
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -31,9 +30,6 @@ class Session:
     def __init__(self, runs: Path, world: str, res: int = 64, models=None, device=None, seed: int | None = None):
         from .cli import load_models
         self.kind, self.res = world, res
-        # The WebGL worlds drive headless Chrome through Playwright's sync API, which refuses to run inside
-        # a notebook's event loop. Every world call goes through one worker thread that has no loop.
-        self._pool = ThreadPoolExecutor(1, thread_name_prefix="flashmind-world")
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
         every = load_models(Path(runs), self.device)
         wanted = models if models is not None else [m.name for m in every if m.name != "copy-last"]
@@ -43,7 +39,12 @@ class Session:
         self.reset(seed)
 
     def _w(self, fn, *args):
-        return self._pool.submit(fn, *args).result()
+        # WebGL worlds drive headless Chrome, which must stay on one thread with no event loop:
+        # webworld keeps that thread for the whole process, so re-running the play cell reuses it.
+        if self.kind.startswith("webgl"):
+            from .webworld import in_world_thread
+            return in_world_thread(fn, *args)
+        return fn(*args)
 
     def reset(self, seed: int | None = None) -> None:
         """Start a fresh held-out world; every model is warmed up on its first real frames."""
