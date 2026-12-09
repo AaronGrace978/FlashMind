@@ -15,10 +15,12 @@ import torch
 from .data import to_tensor
 from .models.diffusion import UNet, diffusion_loss
 from .models.guided import SHADER_CH, NeuralShader, shader_batch
-from .models.latent_gru import LatentGRUCore
+from .models.latent_gru import LatentGRUCore, fit_warps
 from .models.vae import VAE
 
 SAVE_EVERY_S = 300
+# Bumped when a model's architecture or recipe changes: `cli all` retrains checkpoints older than this.
+ARCH = {"vae": 2, "core": 2, "diffusion": 2, "shader": 1}
 
 
 def amp_dtype(device):
@@ -59,6 +61,10 @@ class _Checkpoint:
         if not self.partial.exists():
             return 0
         ck = torch.load(self.partial, map_location=next(self.model.parameters()).device)
+        if ck.get("arch") != self.extra.get("arch"):
+            print(f"{self.partial.name} is from an older model version: starting {self.out.name} afresh", flush=True)
+            self.partial.unlink()
+            return 0
         self.model.load_state_dict(ck["state"])
         self.opt.load_state_dict(ck["opt"])
         self.sched.load_state_dict(ck["sched"])
@@ -68,7 +74,8 @@ class _Checkpoint:
     def tick(self, step: int) -> None:
         if time.time() - self.last > SAVE_EVERY_S:
             torch.save({"state": self.model.state_dict(), "opt": self.opt.state_dict(),
-                        "sched": self.sched.state_dict(), "step": step}, self.partial)
+                        "sched": self.sched.state_dict(), "step": step, "arch": self.extra.get("arch")},
+                       self.partial)
             self.last = time.time()
 
     def done(self) -> None:
@@ -97,7 +104,7 @@ def train_vae(train, device, steps, batch, out: Path, lr=3e-4, key="frames"):
     in_ch = frames.shape[-1]
     vae = VAE(in_ch=in_ch).to(device)
     opt, sched = _opt(vae.parameters(), lr, steps)
-    ck = _Checkpoint(out, vae, opt, sched, {"in_ch": in_ch})
+    ck = _Checkpoint(out, vae, opt, sched, {"arch": ARCH["vae"], "upsample": vae.upsample, "in_ch": in_ch})
     start = ck.resume()
     t0, losses = time.time(), []
     for step in range(start + 1, steps + 1):
@@ -141,9 +148,11 @@ def train_core(train, vae: VAE, device, steps, batch, out: Path, ctx=4, horizon=
     vae.eval().requires_grad_(False)
     core = LatentGRUCore().to(device)
     opt, sched = _opt(core.parameters(), lr, steps)
-    ck = _Checkpoint(out, core, opt, sched, {"ctx": ctx, "shuffled": shuffle_actions})
+    ck = _Checkpoint(out, core, opt, sched, {"ctx": ctx, "shuffled": shuffle_actions, "arch": ARCH["core"]})
     start = ck.resume()
     name = ("core-shuffled" if shuffle_actions else "core") + ("" if key == "frames" else "-" + key)
+    if start == 0:
+        _init_warps(core, train, vae, device, batch, shuffle_actions, name, key)
     t0, losses = time.time(), []
     for step in range(start + 1, steps + 1):
         k = max(1, min(horizon, round(horizon * step / (0.3 * steps))))   # curriculum: 1 -> horizon free steps
@@ -173,10 +182,32 @@ def train_core(train, vae: VAE, device, steps, batch, out: Path, ctx=4, horizon=
     return core
 
 
+def _init_warps(core, train, vae, device, batch, shuffle_actions, name, key="frames"):
+    """Fit each action's camera move on real frame pairs before training (see ActionWarp).
+
+    The shuffled control is fitted on shuffled pairs, exactly as it trains, so it cannot
+    learn what the actions do from this step either.
+    """
+    zs, znext, acts = [], [], []
+    for _ in range(max(1, 2048 // batch)):
+        frames, actions = _sequences(train, 2, batch, key)
+        with torch.no_grad():
+            z = vae.encode(to_tensor(frames, device).flatten(0, 1))[0].unflatten(0, (batch, 2))
+        a = torch.from_numpy(actions[:, 0]).to(device)
+        if shuffle_actions:
+            a = a[torch.randperm(batch, device=device)]
+        zs.append(z[:, 0]), znext.append(z[:, 1]), acts.append(a)
+    w = fit_warps(torch.cat(zs), torch.cat(znext), torch.cat(acts))
+    core.warp.params.data.copy_(w)
+    print(f"[{name}] camera move per action (log-zoom, shift x, shift y):", flush=True)
+    for a, row in enumerate(w.tolist()):
+        print(f"    action {a}: " + "  ".join(f"{v:+.3f}" for v in row), flush=True)
+
+
 def train_diffusion(train, device, steps, batch, out: Path, ctx=4, lr=2e-4):
     net = UNet(ctx).to(device)
     opt, sched = _opt(net.parameters(), lr, steps)
-    ck = _Checkpoint(out, net, opt, sched, {"ctx": ctx})
+    ck = _Checkpoint(out, net, opt, sched, {"ctx": ctx, "arch": ARCH["diffusion"], "ctx_noise_cond": True})
     start = ck.resume()
     dtype = amp_dtype(device)
     scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16)
@@ -213,7 +244,7 @@ def train_shader(train, device, steps, batch, out: Path, gvae: VAE | None = None
     if gvae is not None:
         gvae.eval().requires_grad_(False)
     opt, sched = _opt(shader.parameters(), lr, steps)
-    ck = _Checkpoint(out, shader, opt, sched, {"ch": list(ch)})
+    ck = _Checkpoint(out, shader, opt, sched, {"ch": list(ch), "arch": ARCH["shader"]})
     start = ck.resume()
     dtype = amp_dtype(device)
     scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16)

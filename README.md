@@ -109,8 +109,8 @@ On real frames it is exact. Two baselines keep everyone honest:
 
 | Model | Idea |
 |---|---|
-| **latent-gru** | A VAE squeezes each frame to 16×16×4 latents; a convolutional GRU, steered by the action through FiLM, predicts the next latent. Trained on its **own** multi-step rollouts, not just one step ahead. ~2.4 M params. |
-| **diffusion** | DIAMOND-style pixel diffusion with EDM preconditioning and noisy-context augmentation, sampled in 1 or 4 steps. The expensive baseline to beat. ~10.7 M params. |
+| **latent-gru** | A VAE squeezes each frame to 16×16×4 latents; a convolutional GRU, steered by the action through FiLM, predicts the next latent. Each action also owns a learned camera move (zoom and shift) that moves the latent and the hidden state first, fitted to the data before training, so a turn pans the picture instead of smearing it; the GRU fills in the edge that comes into view. Trained on its **own** multi-step rollouts, not just one step ahead. ~2.4 M params. |
+| **diffusion** | DIAMOND-style pixel diffusion with EDM preconditioning, sampled in 1 or 4 steps. Past frames get noise of a random level up to σ = 0.7 in training, and the network is told the level, which keeps long rollouts from drifting. The expensive baseline to beat. ~10.7 M params. |
 | **copy-last**, **latent-gru-shuffled** | The honesty baselines above. |
 | **guided-dream** *(3D-guided, experimental)* | The GRU dreams *geometry* (a G-buffer: cheap colour, normals, depth, squeezed by a G-VAE) and a 1-step diffusion **neural shader** paints it, reusing its own last frame reprojected with depth. A real world model: after the context it sees nothing from the engine. ~5.0 M params. |
 | **engine+shader**, **engine-cheap** *(engine in the loop)* | The DLSS-5-style mode: the game engine moves the camera and rasterises the cheap G-buffer, the same shader upgrades it. Not a world model, so compare it on frame MSE and cost; engine-cheap is the unshaded cheap render it has to beat. 2.7 M params. |
@@ -157,11 +157,14 @@ python -m flashmind.cli all --world webgl --look hd --preset full --res 128   # 
 | `--preset` | `quick` (smoke test), `full` (T4-sized), `a100` (4,000 worlds, bf16) |
 | `--res` | `64` or `128` (not for 2D; about 4× the cost) |
 | `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`, e.g. `runs/webgl_hd_all`) |
-| `--fresh` | redo stages whose output already exists |
+| `--fresh` | redo stages whose output already exists, data included |
+| `--retrain` | retrain every model but keep the recorded data |
+
+`all` also retrains, by itself, any checkpoint saved by an older version of a model (and the GRUs when the VAE is retrained), keeping the data.
 | `--guided` | 3d / webgl: also record G-buffers and train `gvae`, `gcore` and `shader` (stages `train-gvae`, `train-gcore`, `train-shader`) |
 
 Stages can also run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
-Results land in `runs/<world>/results.md`; `visualize` writes `dreams.png` and `dreams.gif`.
+Results land in `runs/<world>/results.md`; `visualize` writes `dreams.png` and `dreams.gif`, with a VAE-reconstruction row (the sharpest a latent model can be) and each model's error against the real world.
 On CUDA the dataset stays on the GPU when it fits, matmuls use TF32 and diffusion trains in bf16 (A100) or fp16.
 After changing code, run `python scripts/build_colab_notebook.py` to repack the notebook.
 

@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw
 
-from .data import TEST_SEED0, make_world, to_uint8
+from .data import TEST_SEED0, make_world, to_tensor, to_uint8
 from .gates import _start
 from .sim import StickyPolicy
 
@@ -40,10 +40,20 @@ def _rollouts(models, seed, ctx, device, world_kind, res, PLAN):
         from .data import intrinsics
         ep.update(gbuf=np.stack(gbuf)[None], cams=np.array([cams], np.float32), camera=intrinsics(world_kind))
     dreams = {}
+    vae = next((m.vae for m in models if hasattr(m, "vae")), None)
+    if vae is not None:                    # the sharpest any latent model can be: real frames through the VAE
+        with torch.no_grad():
+            x = to_tensor(np.stack(real), device)
+            dreams["VAE reconstruction"] = list(to_uint8(vae.decode(vae.encode(x)[0]).clamp(-1, 1)))
     for m in models:
         _start(m, ep, ctx, device)
         dreams[m.name] = [to_uint8(m.step(torch.tensor([a], device=device)))[0] for a in PLAN]
     return real, dreams
+
+
+def _error(real, frames) -> float:
+    """Mean absolute pixel error against the real world over the whole plan, 0-255 scale."""
+    return float(np.mean([np.abs(r.astype(np.float32) - f.astype(np.float32)).mean() for r, f in zip(real, frames)]))
 
 
 def _row(label, frames, cols):
@@ -65,7 +75,8 @@ def visualize(models, out_dir: Path, ctx: int, device, seeds=(TEST_SEED0, TEST_S
     blocks, gif_frames = [], []
     for seed in seeds:
         real, dreams = _rollouts(models, seed, ctx, device, world, res, PLAN)
-        rows = [_row("real world", real, cols)] + [_row(name, d, cols) for name, d in dreams.items()]
+        rows = [_row("real world", real, cols)] + [
+            _row(f"{name}\nerror {_error(real, d):.1f}", d, cols) for name, d in dreams.items()]
         blocks.append(np.concatenate(rows, 0))
         if not gif_frames:
             for t in range(len(PLAN)):
@@ -80,7 +91,8 @@ def visualize(models, out_dir: Path, ctx: int, device, seeds=(TEST_SEED0, TEST_S
                 gif_frames.append(Image.fromarray(np.concatenate([np.array(header), frame], 0)))
     title = Image.new("RGB", (blocks[0].shape[1], 30), "white")
     ImageDraw.Draw(title).text(
-        (8, 9), f"Same key presses ({plan_text}): the real world vs what each model imagines. Columns = steps 1, 5, 10 ... 40.",
+        (8, 9), f"Same key presses ({plan_text}): the real world vs what each model imagines. Columns = steps 1, 5, 10 ... 40. "
+        "Error = mean absolute pixel difference from the real world over all 40 steps (lower is better).",
         fill="black")
     sep = np.full((12, blocks[0].shape[1], 3), 255, np.uint8)
     grid = np.concatenate([np.array(title)] + sum(([b, sep] for b in blocks), [])[:-1], 0)
