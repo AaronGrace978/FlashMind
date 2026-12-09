@@ -226,6 +226,13 @@ void main(){ float a=uStretch>0.0?(1.0-abs(vQ.x))*(1.0-vQ.y*vQ.y):1.0-smoothstep
 <script type="x-shader/x-fragment" id="depthFS">
 void main(){}
 </script>
+<script type="x-shader/x-fragment" id="gbufFS">
+// 3D guidance for the neural shader (headless FM.gbuffer): view-space normal and log-encoded view depth
+in vec3 vW; out vec4 o; uniform mat4 uView; uniform int uFlat;
+void main(){ vec3 n=uFlat==1?vec3(0.0,1.0,0.0):normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,uCam-vW)<0.0) n=-n;
+  vec3 nv=normalize(mat3(uView)*n); float zn=gl_FragCoord.z*2.0-1.0, z=2.0*0.1*1800.0/(1800.0+0.1-zn*(1800.0-0.1));
+  o=vec4(nv*0.5+0.5,clamp(log(z/0.5)/log(800.0),0.0,1.0)*254.0/255.0); }
+</script>
 <script type="x-shader/x-vertex" id="waterVS">
 layout(location=0) in vec3 aPos; uniform mat4 uVP; uniform vec2 uTile; out vec3 vW;
 void main(){ vW=aPos+vec3(uTile.x,0.0,uTile.y); gl_Position=uVP*vec4(vW,1.0); }
@@ -753,7 +760,8 @@ function program(vsId, fsId, withCommon = true) {
   return {p, u};
 }
 const P = {obj: program('objVS', 'objFS'), depth: program('objVS', 'depthFS', false), water: program('waterVS', 'waterFS'),
-  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), grass: program('grassVS', 'grassFS'), part: program('partVS', 'partFS'), blit: program('blitVS', 'blitFS', false), post: program('blitVS', 'postFS', false)};
+  sky: program('skyVS', 'skyFS'), mtn: program('objVS', 'mtnFS'), grass: program('grassVS', 'grassFS'), part: program('partVS', 'partFS'), blit: program('blitVS', 'blitFS', false), post: program('blitVS', 'postFS', false),
+  gbuf: program('objVS', 'gbufFS'), gbufWater: program('waterVS', 'gbufFS')};
 
 function makeVAO(verts, inst) {
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -1153,6 +1161,35 @@ window.FM = {
       gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb); gl.readPixels(0, 0, res, res, gl.RGBA, gl.UNSIGNED_BYTE, px);
       for (let y = 0; y < res; y++) { const src = (res - 1 - y) * res * 4, dst = i * n * 3 + y * res * 3;
         for (let xx = 0; xx < res; xx++) { out[dst + xx * 3] = px[src + xx * 4]; out[dst + xx * 3 + 1] = px[src + xx * 4 + 1]; out[dst + xx * 3 + 2] = px[src + xx * 4 + 2]; } }
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let bin = ''; for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+    return btoa(bin);
+  },
+  // 3D guidance: per pose, view-space normal (xyz * 0.5 + 0.5) and view depth (log code 0-254, 255 = sky) as
+  // base64 RGBA, res x res, top row first. The cheap colour that goes with it is FM.render(..., 'lowpoly', ...).
+  gbuffer(k, seed, res, poses, time = 12) {
+    ensure(k, seed); style = 0;
+    const f = fboFor(res), n = res * res, out = new Uint8Array(poses.length * n * 4), px = new Uint8Array(n * 4);
+    let gemKey = null;
+    poses.forEach(([x, z, h, got], i) => {
+      if (got !== gemKey) { world.collected.fill(0); if (got) for (const g of got.split(',')) world.collected[+g] = 1; setInstances(S.gem, gemList()); gemKey = got; }
+      const a = h / HEADINGS * 6.283, fx = Math.cos(a), fz = Math.sin(a);
+      const cy = Math.max(world.heightAt(x, z), world.B.liquid === 'none' ? -9 : WATER) + EYE, cam = [x, cy, z];
+      const view = M.look(cam, [x + fx, cy - 0.12, z + fz], [0, 1, 0]), vp = M.mul(M.persp(70 * Math.PI / 180, 1, 0.1, 1800), view);
+      CULL = {x, z, fx, fz, dist: Math.min(130, world.B.fog * 0.8)};
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb); gl.viewport(0, 0, res, res);
+      gl.clearColor(0.5, 0.5, 0.5, 1.0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.clearColor(0, 0, 0, 0);
+      gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND);
+      for (const [prog, isWater] of [[P.gbuf, false], [P.gbufWater, true]]) {
+        if (isWater && world.B.liquid === 'none') continue;
+        gl.useProgram(prog.p); gl.uniform3fv(prog.u.uCam, cam); gl.uniformMatrix4fv(prog.u.uView, false, view); gl.uniform1i(prog.u.uFlat, isWater ? 1 : 0);
+        if (!isWater) drawObjects(prog, vp, tiles(x, z, CULL.dist + 10), time, false);
+        else { gl.uniformMatrix4fv(prog.u.uVP, false, vp); gl.bindVertexArray(S.water.vao); for (const t of tiles(x, z, CULL.dist + 10)) { gl.uniform2f(prog.u.uTile, t[0], t[1]); gl.drawArrays(gl.TRIANGLES, 0, 6); } }
+      }
+      CULL = null; gl.bindVertexArray(null);
+      gl.readPixels(0, 0, res, res, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let y = 0; y < res; y++) out.set(px.subarray((res - 1 - y) * res * 4, (res - y) * res * 4), i * n * 4 + y * res * 4);
     });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     let bin = ''; for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));

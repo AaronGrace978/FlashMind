@@ -1,5 +1,9 @@
 """python -m flashmind.cli {data,train-vae,train-core,train-diffusion,evaluate,evaluate-recorded,visualize,all}
-       [--world 2d|3d|godot] [--preset quick|full|a100] [--res 64|128]
+       [--world 2d|3d|webgl|godot] [--preset quick|full|a100] [--res 64|128] [--guided]
+
+--guided adds the 3D-guided models (flashmind/models/guided.py): the data stage also records G-buffers
+(into data/<world>-g), and `all` also runs train-gvae, train-gcore and train-shader. The baselines share
+the runs folder, so ones already trained are reused and every model lands in one results table.
 
 `all` skips any stage whose output already exists (use --fresh to redo), and training
 resumes from its last checkpoint, so re-running after a Colab disconnect continues.
@@ -14,10 +18,11 @@ import numpy as np
 import torch
 
 from .data import STALE, TEST_SEED0, WORLDS, _renderer_world, check_frames, load, make_splits, record_checked
-from .models import CopyLast, DiffusionWorldModel, LatentGRUWorldModel, VAE
+from .models import (CopyLast, DiffusionWorldModel, EngineCheap, EngineShaderModel, GuidedDreamModel, LatentGRUWorldModel,
+                     NeuralShader, VAE)
 from .models.diffusion import UNet
 from .models.latent_gru import LatentGRUCore
-from .train import on_device, train_core, train_diffusion, train_vae
+from .train import on_device, train_core, train_diffusion, train_shader, train_vae
 
 PRESETS = {
     #   worlds, val worlds, steps per episode, training steps per model, batch, held-out test worlds
@@ -40,7 +45,12 @@ def gates_for(world: str):
     return g
 
 
-def load_models(runs: Path, dev, diffusion_steps=(1, 4)):
+def _load(path: Path, module, dev):
+    module.load_state_dict(torch.load(path, map_location=dev)["state"])
+    return module.to(dev).eval()
+
+
+def load_models(runs: Path, dev, diffusion_steps=(1, 4), guided=True):
     models = [CopyLast()]
     if (runs / "vae.pt").exists():
         vae = VAE().to(dev)
@@ -60,16 +70,30 @@ def load_models(runs: Path, dev, diffusion_steps=(1, 4)):
             m = DiffusionWorldModel(net.eval(), ck["ctx"], steps=s)
             m.name = f"diffusion-{s}step"
             models.append(m)
+    if guided and (runs / "shader.pt").exists():
+        shader = _load(runs / "shader.pt", NeuralShader(torch.load(runs / "shader.pt", map_location=dev)["ch"]), dev)
+        if (runs / "gvae.pt").exists() and (runs / "gcore.pt").exists():
+            gvae = _load(runs / "gvae.pt", VAE(in_ch=7), dev)
+            models.append(GuidedDreamModel(gvae, _load(runs / "gcore.pt", LatentGRUCore(), dev), shader).eval())
+        models += [EngineCheap(), EngineShaderModel(shader).eval()]       # engine in the loop: not world models
     return models
+
+
+ENGINE_NOTE = ("engine-* rows have the game engine in the loop (it moves the camera and draws the cheap G-buffer): "
+               "they are not world models, so their Control, Rollout and Memory come from the engine. Compare them "
+               "on frame MSE and cost.")
 
 
 def evaluate(runs: Path, n_test: int, dev, world: str, res: int):
     torch.manual_seed(0)
     np.random.seed(0)
     g = gates_for(world)
-    test = record_checked(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res, where="test worlds")
+    models = load_models(runs, dev, guided=world == "3d" or world.startswith("webgl"))
+    guided = any(getattr(m, "guided", False) for m in models)
+    test = record_checked(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res, where="test worlds",
+                          gbuffer=guided)
     results = {}
-    for model in load_models(runs, dev):
+    for model in models:
         print(f"\n== {model.name} ==", flush=True)
         r = {}
         for gate in (g.control_gate, g.rollout_gate, g.memory_gate, g.cost_gate):
@@ -77,6 +101,8 @@ def evaluate(runs: Path, n_test: int, dev, world: str, res: int):
         results[model.name] = r
         print(json.dumps(r, indent=1), flush=True)
     meta = f"{world} world · {res}x{res} · held-out worlds: {n_test} · device: {dev}"
+    if guided:
+        meta += "\n\n" + ENGINE_NOTE
     (runs / "results.json").write_text(json.dumps({"world": world, "res": res, "device": str(dev),
                                                    "test_worlds": n_test, "results": results}, indent=2))
     (runs / "results.md").write_text(results_table(results, meta))
@@ -96,6 +122,7 @@ def results_table(results: dict, meta: str) -> str:
         ("look_back@4", "Look back 90° ↑", "{:.0%}"),
         ("look_back@8", "Look back 180° ↑", "{:.0%}"),
         ("return_mse@16", "Return MSE @16 ↓", "{:.4f}"),
+        ("mse@16", "Frame MSE @16 ↓", "{:.4f}"),
         ("ms_per_frame_p50", "ms/frame p50", "{:.1f}"),
         ("gpu_s_per_s@24fps", "GPU-s per s", "{:.2f}"),
         ("params_M", "Params (M)", "{:.1f}"),
@@ -116,7 +143,8 @@ def results_table(results: dict, meta: str) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["data", "train-vae", "train-core", "train-core-shuffled",
-                                       "train-diffusion", "evaluate", "evaluate-recorded", "visualize", "tour", "all"])
+                                       "train-diffusion", "train-gvae", "train-gcore", "train-shader",
+                                       "evaluate", "evaluate-recorded", "visualize", "tour", "all"])
     p.add_argument("--world", choices=WORLDS, default="2d")
     p.add_argument("--preset", choices=list(PRESETS), default="full")
     p.add_argument("--quick", action="store_true", help="same as --preset quick")
@@ -124,6 +152,8 @@ def main():
     p.add_argument("--data", type=Path, default=None, help="default: data/<world>")
     p.add_argument("--runs", type=Path, default=None, help="default: runs/<world>")
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
+    p.add_argument("--guided", action="store_true",
+                   help="3d / webgl: also record G-buffers and train the 3D-guided shader and dream model")
     p.add_argument("--look", default="hd", help="webgl only: hd, lowpoly, cel, paper or comic")
     p.add_argument("--biomes", default="all", help="webgl only: all, or a list such as jungle,snow,city")
     p.add_argument("--train-worlds", type=int, default=None, help="override the preset's number of training worlds")
@@ -145,7 +175,10 @@ def main():
         torch.backends.cudnn.allow_tf32 = True
         torch.backends.cudnn.benchmark = True
     tag = args.world.replace(":", "_").replace(",", "-")
-    data_dir = args.data or Path("data") / tag
+    guided = args.guided or args.command in ("train-gvae", "train-gcore", "train-shader")
+    if guided and not (args.world == "3d" or args.world.startswith("webgl")):
+        p.error("--guided needs --world 3d or webgl (the worlds that draw G-buffers)")
+    data_dir = args.data or Path("data") / (tag + ("-g" if guided else ""))
     runs = args.runs or Path("runs") / tag
     runs.mkdir(parents=True, exist_ok=True)
     gpu = torch.cuda.get_device_name() if dev.type == "cuda" else "cpu"
@@ -169,7 +202,8 @@ def main():
         return True
 
     if todo("data", data_dir / "train.npz"):
-        make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res, fresh=args.fresh)
+        make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res, fresh=args.fresh,
+                    gbuffer=guided)
     elif run_all and _renderer_world(args.world) and (data_dir / "train.npz").exists():
         with np.load(data_dir / "train.npz") as d:          # data from an earlier run: make sure it is not blank
             check_frames(d["frames"], f"existing {data_dir / 'train.npz'}", STALE)
@@ -196,6 +230,18 @@ def main():
                    shuffle_actions=True)
     if todo("train-diffusion", runs / "diffusion.pt"):
         train_diffusion(train_data(), dev, cfg["diffusion"], cfg["batch"], runs / "diffusion.pt", ctx=CTX)
+
+    def gvae():
+        return _load(runs / "gvae.pt", VAE(in_ch=7), dev)
+
+    if guided:   # the 3D-guided models: G-VAE, then the GRU over G-buffer latents, then the shader
+        if todo("train-gvae", runs / "gvae.pt"):
+            train_vae(train_data(), dev, cfg["vae"], cfg["batch"], runs / "gvae.pt", key="gbuf")
+        if todo("train-gcore", runs / "gcore.pt"):
+            train_core(train_data(), gvae(), dev, cfg["core"], cfg["batch"], runs / "gcore.pt", ctx=CTX, key="gbuf")
+        if todo("train-shader", runs / "shader.pt"):
+            train_shader(train_data(), dev, cfg["diffusion"], cfg["batch"], runs / "shader.pt",
+                         gvae=gvae() if (runs / "gvae.pt").exists() else None)
     train = None
     if cmd in ("evaluate", "all"):
         evaluate(runs, cfg["test"], dev, args.world, args.res)
@@ -205,7 +251,7 @@ def main():
         torch.manual_seed(0)
         split = data_dir / "test.npz" if (data_dir / "test.npz").exists() else data_dir / "val.npz"
         held = load(split)
-        models = load_models(runs, dev)
+        models = load_models(runs, dev, guided="gbuf" in held)
         res_ = held["frames"].shape[2]
         results = evaluate_recorded(models, held, CTX, dev, episodes=cfg["test"])
         meta = (f"{args.world} world · {res_}x{res_} · recorded held-out episodes: {min(cfg['test'], len(held['frames']))}"
@@ -218,7 +264,8 @@ def main():
     if cmd in ("visualize", "all"):
         from .viz import visualize
         torch.manual_seed(0)
-        for path in visualize(load_models(runs, dev), runs, CTX, dev, world=args.world, res=args.res):
+        models = load_models(runs, dev, guided=args.world == "3d" or args.world.startswith("webgl"))
+        for path in visualize(models, runs, CTX, dev, world=args.world, res=args.res):
             print(f"wrote {path}")
 
 

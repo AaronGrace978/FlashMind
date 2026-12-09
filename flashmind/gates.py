@@ -32,7 +32,13 @@ def _context_worlds(seeds, actions, ctx):
 
 def _start(model, test, ctx, device, idx=None):
     idx = slice(None) if idx is None else idx
-    model.start(to_tensor(test["frames"][idx, :ctx], device), torch.from_numpy(test["actions"][idx, : ctx - 1]).to(device))
+    frames = to_tensor(test["frames"][idx, :ctx], device)
+    actions = torch.from_numpy(test["actions"][idx, : ctx - 1]).to(device)
+    if getattr(model, "guided", False):                 # 3D-guided models also get the context G-buffers
+        from .models.guided import guide_context
+        model.start(frames, actions, guide_context(test, idx, ctx, device))
+    else:
+        model.start(frames, actions)
 
 
 def control_gate(model, test, ctx, device, k=4):

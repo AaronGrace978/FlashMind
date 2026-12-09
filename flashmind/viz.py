@@ -7,7 +7,8 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw
 
-from .data import TEST_SEED0, make_world, to_tensor, to_uint8
+from .data import TEST_SEED0, make_world, to_uint8
+from .gates import _start
 from .sim import StickyPolicy
 
 PLANS = {
@@ -22,17 +23,25 @@ LABEL_W = 150
 
 def _rollouts(models, seed, ctx, device, world_kind, res, PLAN):
     world = make_world(world_kind, seed, res)
+    guided = any(getattr(m, "guided", False) for m in models)
     policy = StickyPolicy(np.random.default_rng(seed))
     frames, acts = [world.render()], []
+    gbuf, cams = ([world.render_gbuffer()], [world.camera()]) if guided else (None, None)
     for _ in range(ctx - 1):
         acts.append(policy())
         frames.append(world.step(acts[-1]))
+        if guided:
+            gbuf.append(world.render_gbuffer())
+            cams.append(world.camera())
     real = [world.step(a) for a in PLAN]
-    ctx_frames = to_tensor(np.stack(frames)[None], device)
-    ctx_actions = torch.tensor([acts], device=device)
+    ep = {"frames": np.stack(frames)[None], "actions": np.array([acts + list(PLAN)], np.int64),
+          "seeds": np.array([seed]), "world": world_kind}
+    if guided:
+        from .data import intrinsics
+        ep.update(gbuf=np.stack(gbuf)[None], cams=np.array([cams], np.float32), camera=intrinsics(world_kind))
     dreams = {}
     for m in models:
-        m.start(ctx_frames, ctx_actions)
+        _start(m, ep, ctx, device)
         dreams[m.name] = [to_uint8(m.step(torch.tensor([a], device=device)))[0] for a in PLAN]
     return real, dreams
 

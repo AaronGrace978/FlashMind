@@ -112,6 +112,22 @@ On real frames it is exact. Two baselines keep everyone honest:
 | **latent-gru** | A VAE squeezes each frame to 16×16×4 latents; a convolutional GRU, steered by the action through FiLM, predicts the next latent. Trained on its **own** multi-step rollouts, not just one step ahead. ~2.4 M params. |
 | **diffusion** | DIAMOND-style pixel diffusion with EDM preconditioning and noisy-context augmentation, sampled in 1 or 4 steps. The expensive baseline to beat. ~10.7 M params. |
 | **copy-last**, **latent-gru-shuffled** | The honesty baselines above. |
+| **guided-dream** *(3D-guided, experimental)* | The GRU dreams *geometry* (a G-buffer: cheap colour, normals, depth, squeezed by a G-VAE) and a 1-step diffusion **neural shader** paints it, reusing its own last frame reprojected with depth. A real world model: after the context it sees nothing from the engine. ~5.0 M params. |
+| **engine+shader**, **engine-cheap** *(engine in the loop)* | The DLSS-5-style mode: the game engine moves the camera and rasterises the cheap G-buffer, the same shader upgrades it. Not a world model, so compare it on frame MSE and cost; engine-cheap is the unshaded cheap render it has to beat. 2.7 M params. |
+
+### 3D-guided neural rendering
+
+Every 3D frame can come with a **G-buffer** (`flashmind/guidance.py`): cheap colour (World3D: Lambert-lit albedo;
+FlashMind Worlds: the low-poly look), view-space normals and log depth, plus the camera pose. With depth and two
+poses any pixel can be found in the previous frame (the motion-vector step of DLSS), so the shader gets
+G-buffer + its own reprojected last frame + a disocclusion mask, and runs once per frame.
+The shader never sees an action, so one set of weights serves both the dreaming GRU and a live engine.
+
+```bash
+# RTX 5060 Ti 16 GB (or any CUDA card): records G-buffers into data/<world>-g, trains everything, scores it in one table
+python -m flashmind.cli all --world 3d --preset full --res 64 --guided
+python -m flashmind.cli all --world webgl --look hd --preset full --res 64 --guided
+```
 
 ## Run it on Colab
 
@@ -142,6 +158,7 @@ python -m flashmind.cli all --world webgl --look hd --preset full --res 128   # 
 | `--res` | `64` or `128` (not for 2D; about 4× the cost) |
 | `--data`, `--runs` | where data and checkpoints go (default `data/<world>`, `runs/<world>`, e.g. `runs/webgl_hd_all`) |
 | `--fresh` | redo stages whose output already exists |
+| `--guided` | 3d / webgl: also record G-buffers and train `gvae`, `gcore` and `shader` (stages `train-gvae`, `train-gcore`, `train-shader`) |
 
 Stages can also run one at a time: `data`, `train-vae`, `train-core`, `train-core-shuffled`, `train-diffusion`, `evaluate`, `visualize`.
 Results land in `runs/<world>/results.md`; `visualize` writes `dreams.png` and `dreams.gif`.
@@ -167,7 +184,8 @@ flashmind/
   webworld.py             FlashMind Worlds as a training world (headless Chrome)
   sim.py, sim3d.py        the numpy worlds (exact ground truth)
   data.py                 recording episodes; splits by world seed
-  models/                 VAE, latent GRU, diffusion U-Net, baselines
+  guidance.py             G-buffer layout, camera reprojection (motion vectors)
+  models/                 VAE, latent GRU, diffusion U-Net, neural shader + guided models, baselines
   gates.py, gates3d.py    control, rollout, memory and cost gates
   train.py, cli.py        training loops and the command line
   viz.py                  world tours and dream comparisons
@@ -186,6 +204,7 @@ Each step has to earn its place with an ablation on the gates.
 - [x] FlashMind Worlds: eight WebGL2 biomes in five looks (HD, low-poly, cel, paper, comic ink)
 - [ ] Full A100 comparison across several seeds
 - [x] Train on the WebGL2 worlds (the same shaders rendered headless in Colab)
+- [ ] 3D guidance: G-buffers, reprojection and a 1-step neural shader (code in; full-run numbers pending)
 - [ ] Dream mode: export a trained model to ONNX and play it in the browser next to the real world
 - [ ] Desktop app (Tauri)
 - [ ] Selective refinement: call the diffusion model only where the cheap model is unsure
