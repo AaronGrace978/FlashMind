@@ -204,6 +204,7 @@ class World3D:
             shadow[region] = np.maximum(shadow[region], np.maximum(occ, trunk))
             ao[region] = np.minimum(ao[region], 1 - 0.45 * np.exp(-(dx * dx + dy * dy) / (1.3 * r) ** 2))
         light = (0.48 + 0.75 * np.sin(self.sun_el) * 1.6 * (1 - 0.8 * shadow)) * ao
+        self.albedo = base.astype(np.float32)                   # unlit ground colour, for the cheap G-buffer
         self.shadow = shadow
         self.ground = np.clip(base * light[..., None], 0, 255).astype(np.float32)
         self.ground_far = _blur(self.ground, 2)
@@ -229,6 +230,10 @@ class World3D:
                 self.collected[i] = True
 
     def step(self, action: int) -> np.ndarray:
+        self.move(action)
+        return self.render()
+
+    def move(self, action: int) -> None:
         s = self.state
         a = int(action)
         if a in (3, 4):
@@ -240,7 +245,6 @@ class World3D:
             if not self._blocked(nx, ny):
                 s.x, s.y = nx, ny
         self._collect()
-        return self.render()
 
     def pose(self) -> tuple[float, float, int]:
         return (self.state.x, self.state.y, self.state.heading)
@@ -389,6 +393,101 @@ class World3D:
                 spec = (lam > 0.75).astype(np.float32)
                 col = GEM * (0.55 + 0.6 * lam)[..., None] + (SUN - GEM) * spec[..., None] * 0.8
                 paint(where, m, col)
+
+
+    # --- 3D guidance: the cheap G-buffer (flashmind/guidance.py) ---------
+    def camera(self, pose=None):
+        """(gx, gy, height, yaw) of the camera at a pose."""
+        x, y, hd = self.pose() if pose is None else pose
+        return (float(x), float(y), EYE, float(_ANGLES[int(hd)]))
+
+    @staticmethod
+    def intrinsics():
+        """[f/res, cx/res, cy/res, pitch, step, map]: a pinhole looking level, horizon at HORIZON_FRAC."""
+        return np.array([0.5, 0.5, HORIZON_FRAC, 0.0, STEP, MAP], np.float32)
+
+    def render_gbuffer(self, pose=None) -> np.ndarray:
+        """uint8 (res, res, 7): what a cheap rasteriser knows. Cheap colour = albedo x (ambient + N.L):
+        no shadows, ground texture, leaf texture, clouds, fog or water reflections; plus view
+        normals and depth. Same camera and sprite geometry as render(), at 1x."""
+        from .guidance import pack
+        x, y, hd = self.pose() if pose is None else pose
+        n = self.res
+        T = _tables(n)
+        hz, focal = T["hz"], T["focal"]
+        f, r = _FWD[hd], _RIGHT[hd]
+        cheap = np.empty((n, n, 3), np.float32)
+        normal = np.zeros((n, n, 3), np.float32)
+        depth = np.full((n, n), np.inf, np.float32)
+        az = (_ANGLES[hd] + T["col_angle"]) % (2 * np.pi)
+        f3, r3, z3 = np.array([f[0], f[1], 0.0]), np.array([r[0], r[1], 0.0]), np.array([0.0, 0.0, 1.0])
+        sun_cam = np.array([self.sun @ r3, self.sun @ z3, -(self.sun @ f3)])
+
+        el = T["sky_el"][:, None]                                                      # sky: gradient, sun, ranges
+        tz = np.clip(el / 0.75, 0, 1) ** 0.6
+        sky = np.broadcast_to(HAZE * (1 - tz[..., None]) + ZENITH * tz[..., None], (hz, n, 3)).copy()
+        dsun = (az - self.sun_az + np.pi) % (2 * np.pi) - np.pi
+        sky[np.sqrt(dsun[None] ** 2 + (el - self.sun_el) ** 2) < 0.06] = SUN
+        pi = (az / (2 * np.pi) * PANO).astype(int) % PANO
+        for ridge, k in ((self.ridge_far, 0.75), (self.ridge_near, 0.6)):
+            sky = np.where((el < ridge[pi][None])[..., None], MOUNTAIN * k + HAZE * (1 - k), sky)
+        cheap[:hz] = sky
+
+        ahead, right = T["ahead"], T["right"]                                          # ground: one plane
+        wx = x + ahead * f[0] + right * r[0]
+        wy = y + ahead * f[1] + right * r[1]
+        alb = self.albedo[np.floor(wy).astype(int) % MAP, np.floor(wx).astype(int) % MAP]
+        cheap[hz:] = alb * (0.45 + 0.75 * max(sun_cam[1], 0.0))
+        normal[hz:] = (0.0, 1.0, 0.0)
+        depth[hz:] = ahead
+
+        drawn = []
+        for kind, items in (("tree", self.trees), ("gem", [(gx, gy, 0.0) for gx, gy in self.gems])):
+            for i, (sx, sy, size) in enumerate(items):
+                if kind == "gem" and self.collected[i]:
+                    continue
+                dx = (sx - x + MAP / 2) % MAP - MAP / 2
+                dy = (sy - y + MAP / 2) % MAP - MAP / 2
+                z = dx * f[0] + dy * f[1]
+                lat = dx * r[0] + dy * r[1]
+                if 0.8 <= z <= FOG and abs(lat) <= z + 8:
+                    drawn.append((z, lat, kind, size))
+        drawn.sort(key=lambda v: -v[0])
+        for z, lat, kind, size in drawn:
+            s = focal / z
+            cx = n / 2 + lat * s
+            row = lambda h: hz + (EYE - h) * s                                         # noqa: E731
+            parts = []
+            if kind == "tree":
+                ch, rz = self.crown(size)
+                parts = [("trunk", cx - 0.9 * s, cx + 0.9 * s, row(ch), row(0.0), TRUNK, 0.9),
+                         ("crown", cx - size * s, cx + size * s, row(ch + rz), row(ch - rz), LEAF, size)]
+            else:
+                parts = [("gem", cx - 0.8 * s, cx + 0.8 * s, row(3.4), row(1.0), GEM, 0.8)]
+            for part, x0, x1, y0, y1, col, rad in parts:
+                c0, c1 = max(int(np.floor(x0)), 0), min(int(np.ceil(x1)), n)
+                r0, r1 = max(int(np.floor(y0)), 0), min(int(np.ceil(y1)), n)
+                if c0 >= c1 or r0 >= r1:
+                    continue
+                yy, xx = np.mgrid[r0:r1, c0:c1].astype(np.float32) + 0.5
+                u = (xx - (x0 + x1) / 2) / max((x1 - x0) / 2, 1e-3)
+                v = ((y0 + y1) / 2 - yy) / max((y1 - y0) / 2, 1e-3)
+                if part == "trunk":
+                    m = np.ones_like(u, bool)
+                    nrm = np.stack([u, np.zeros_like(u), np.sqrt(np.clip(1 - u * u, 0, 1))], -1)
+                elif part == "crown":
+                    m = u * u + v * v <= 1
+                    nrm = np.stack([u, v, np.sqrt(np.clip(1 - u * u - v * v, 0, 1))], -1)
+                else:
+                    m = np.abs(u) + np.abs(v) <= 1
+                    nrm = np.stack([np.sign(u) * 0.55, np.sign(v) * 0.55, np.full_like(u, 0.63)], -1)
+                nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True) + 1e-6
+                lam = np.clip(nrm @ sun_cam, 0, 1)
+                where = (slice(r0, r1), slice(c0, c1))
+                cheap[where][m] = (col * (0.45 + 0.75 * lam)[..., None])[m]
+                normal[where][m] = nrm[m]
+                depth[where][m] = np.maximum(z - nrm[..., 2] * rad, 0.5)[m]
+        return pack(cheap, normal, depth)
 
 
 def pose_distance(a, b) -> float:

@@ -204,6 +204,19 @@ def render_poses(kind: str, seed: int, look: str, res: int, poses, chunk: int = 
     return np.concatenate(out)
 
 
+def render_gbuffers(kind: str, seed: int, res: int, poses, chunk: int = 128) -> np.ndarray:
+    """3D guidance for the neural shader: poses -> uint8 (n, res, res, 7), the layout in flashmind/guidance.py
+    (cheap colour = the low-poly look, then view normal and log depth from the same camera)."""
+    cheap = render_poses(kind, seed, "lowpoly", res, poses, chunk)
+    out = []
+    page = _page()
+    for i in range(0, len(poses), chunk):
+        batch = [[float(x), float(z), int(h), ",".join(map(str, np.flatnonzero(c)))] for x, z, h, c in poses[i:i + chunk]]
+        b64 = page.evaluate("([k, s, r, p, t]) => FM.gbuffer(k, s, r, p, t)", [kind, seed, res, batch, TIME])
+        out.append(np.frombuffer(base64.b64decode(b64), np.uint8).reshape(len(batch), res, res, 4))
+    return np.concatenate([cheap, np.concatenate(out)], -1)
+
+
 def _wrap(d):
     return ((d % W) + W * 1.5) % W - W / 2
 
@@ -281,6 +294,26 @@ class WebWorld:
 
     def render_many(self, snaps) -> np.ndarray:
         return render_poses(self.kind, self.seed, self.look, self.res, snaps)
+
+    # --- 3D guidance (flashmind/guidance.py) ---
+    EYE, PITCH = 2.3, math.atan(0.12)            # the page's camera: eye height, looks 0.12 down per unit ahead
+
+    def camera(self, pose=None):
+        x, z, h = self.pose() if pose is None else pose
+        ground = max(self.height_at(x, z), WATER if self.rules["liquid"] != "none" else -9.0)
+        return (float(x), float(z), float(ground + self.EYE), h / HEADINGS * 6.283)
+
+    @classmethod
+    def intrinsics(cls):
+        f = 0.5 / math.tan(math.radians(35))       # 70 degree vertical field of view, square frames
+        return np.array([f, 0.5, 0.5, cls.PITCH, STEP, W], np.float32)
+
+    def render_gbuffer(self, pose=None) -> np.ndarray:
+        x, z, h = self.pose() if pose is None else pose
+        return render_gbuffers(self.kind, self.seed, self.res, [(x, z, h, self.collected)])[0]
+
+    def gbuffer_many(self, snaps) -> np.ndarray:
+        return render_gbuffers(self.kind, self.seed, self.res, snaps)
 
 
 if __name__ == "__main__":     # python -m flashmind.webworld: which renderer Chrome uses here, and how fast

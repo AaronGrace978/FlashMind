@@ -1,4 +1,4 @@
-"""Small convolutional VAE: 64x64x3 frames <-> 16x16xZ latents (4x spatial compression)."""
+"""Small convolutional VAE: 64x64xC frames (or G-buffers) <-> 16x16xZ latents (4x spatial compression)."""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -9,11 +9,12 @@ def _gn(c: int) -> nn.GroupNorm:
 
 
 class VAE(nn.Module):
-    def __init__(self, z: int = 4, ch: int = 64):
+    def __init__(self, z: int = 4, ch: int = 64, in_ch: int = 3):
+        """in_ch=7 makes the G-VAE that squeezes a G-buffer (flashmind/guidance.py) to the same latents."""
         super().__init__()
         self.z = z
         self.enc = nn.Sequential(
-            nn.Conv2d(3, ch, 3, padding=1), _gn(ch), nn.SiLU(),
+            nn.Conv2d(in_ch, ch, 3, padding=1), _gn(ch), nn.SiLU(),
             nn.Conv2d(ch, ch * 2, 4, stride=2, padding=1), _gn(ch * 2), nn.SiLU(),
             nn.Conv2d(ch * 2, ch * 2, 4, stride=2, padding=1), _gn(ch * 2), nn.SiLU(),
             nn.Conv2d(ch * 2, ch * 2, 3, padding=1), _gn(ch * 2), nn.SiLU(),
@@ -24,7 +25,7 @@ class VAE(nn.Module):
             nn.Conv2d(ch * 2, ch * 2, 3, padding=1), _gn(ch * 2), nn.SiLU(),
             nn.ConvTranspose2d(ch * 2, ch * 2, 4, stride=2, padding=1), _gn(ch * 2), nn.SiLU(),
             nn.ConvTranspose2d(ch * 2, ch, 4, stride=2, padding=1), _gn(ch), nn.SiLU(),
-            nn.Conv2d(ch, 3, 3, padding=1),
+            nn.Conv2d(ch, in_ch, 3, padding=1),
         )
 
     def encode(self, x: torch.Tensor):

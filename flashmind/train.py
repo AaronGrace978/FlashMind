@@ -1,4 +1,4 @@
-"""Training loops for the VAE, the latent GRU core and the diffusion baseline.
+"""Training loops for the VAE, the latent GRU core, the diffusion baseline and the 3D-guided models.
 
 Built for Colab: the dataset is moved onto the GPU when it fits, the A100 trains in bf16
 (other GPUs in fp16 or fp32), and every loop saves a resumable checkpoint every few
@@ -14,6 +14,7 @@ import torch
 
 from .data import to_tensor
 from .models.diffusion import UNet, diffusion_loss
+from .models.guided import SHADER_CH, NeuralShader, shader_batch
 from .models.latent_gru import LatentGRUCore
 from .models.vae import VAE
 
@@ -27,13 +28,16 @@ def amp_dtype(device):
 
 
 def on_device(data: dict, device) -> dict:
-    """Keep frames on the GPU (as uint8) when they take under a third of its memory."""
+    """Keep frames (and G-buffers) on the GPU (as uint8) when they take under a third of its memory."""
     data = dict(data)
     if device.type == "cuda":
-        free, _ = torch.cuda.mem_get_info()
-        if data["frames"].nbytes < free / 3:
-            data["frames"] = torch.from_numpy(data["frames"]).to(device)
-            print(f"dataset on GPU: {data['frames'].numel() / 1e9:.2f} GB", flush=True)
+        for key in ("frames", "gbuf"):
+            if key not in data:
+                continue
+            free, _ = torch.cuda.mem_get_info()
+            if data[key].nbytes < free / 3:
+                data[key] = torch.from_numpy(data[key]).to(device)
+                print(f"{key} on GPU: {data[key].numel() / 1e9:.2f} GB", flush=True)
     return data
 
 
@@ -86,12 +90,14 @@ def _index(frames, *idx):
     return frames[idx]
 
 
-def train_vae(train, device, steps, batch, out: Path, lr=3e-4):
-    frames = train["frames"]
+def train_vae(train, device, steps, batch, out: Path, lr=3e-4, key="frames"):
+    """key="gbuf" trains the G-VAE of the guided dream model on 7-channel G-buffers."""
+    frames = train[key]
     n_ep, n_t = frames.shape[:2]
-    vae = VAE().to(device)
+    in_ch = frames.shape[-1]
+    vae = VAE(in_ch=in_ch).to(device)
     opt, sched = _opt(vae.parameters(), lr, steps)
-    ck = _Checkpoint(out, vae, opt, sched)
+    ck = _Checkpoint(out, vae, opt, sched, {"in_ch": in_ch})
     start = ck.resume()
     t0, losses = time.time(), []
     for step in range(start + 1, steps + 1):
@@ -103,24 +109,30 @@ def train_vae(train, device, steps, batch, out: Path, lr=3e-4):
         opt.step()
         sched.step()
         losses.append(loss.item())
-        _log("vae", step, steps, losses, t0, start)
+        _log("vae" if key == "frames" else "g-vae", step, steps, losses, t0, start)
         ck.tick(step)
     ck.done()
     return vae
 
 
-def _sequences(data, length, batch):
-    n_ep, n_t = data["frames"].shape[:2]
+def _windows(data, length, batch, keys=("frames",)):
+    """Random windows of `length` consecutive steps: {key: (B, length, ...)} plus actions (B, length - 1)."""
+    n_ep, n_t = data[keys[0]].shape[:2]
     e = np.random.randint(0, n_ep, batch)
     s = np.random.randint(0, n_t - length + 1, batch)
     idx = s[:, None] + np.arange(length)[None]
-    frames = _index(data["frames"], e[:, None], idx)
-    actions = data["actions"][e[:, None], idx[:, :-1]]
-    return frames, actions
+    out = {k: _index(data[k], e[:, None], idx) for k in keys}
+    out["actions"] = data["actions"][e[:, None], idx[:, :-1]]
+    return out
+
+
+def _sequences(data, length, batch, key="frames"):
+    w = _windows(data, length, batch, (key,))
+    return w[key], w["actions"]
 
 
 def train_core(train, vae: VAE, device, steps, batch, out: Path, ctx=4, horizon=12, lr=3e-4,
-               shuffle_actions=False):
+               shuffle_actions=False, key="frames"):
     """Warm up on ctx real frames, then roll out on the model's own predictions (multi-step training).
 
     shuffle_actions=True is the control experiment: actions are swapped between sequences,
@@ -131,11 +143,11 @@ def train_core(train, vae: VAE, device, steps, batch, out: Path, ctx=4, horizon=
     opt, sched = _opt(core.parameters(), lr, steps)
     ck = _Checkpoint(out, core, opt, sched, {"ctx": ctx, "shuffled": shuffle_actions})
     start = ck.resume()
-    name = "core-shuffled" if shuffle_actions else "core"
+    name = ("core-shuffled" if shuffle_actions else "core") + ("" if key == "frames" else "-" + key)
     t0, losses = time.time(), []
     for step in range(start + 1, steps + 1):
         k = max(1, min(horizon, round(horizon * step / (0.3 * steps))))   # curriculum: 1 -> horizon free steps
-        frames, actions = _sequences(train, ctx + k, batch)
+        frames, actions = _sequences(train, ctx + k, batch, key)
         with torch.no_grad():
             z = vae.encode(to_tensor(frames, device).flatten(0, 1))[0].unflatten(0, (batch, ctx + k))
         a = torch.from_numpy(actions).to(device)
@@ -188,3 +200,37 @@ def train_diffusion(train, device, steps, batch, out: Path, ctx=4, lr=2e-4):
         ck.tick(step)
     ck.done()
     return net
+
+
+def train_shader(train, device, steps, batch, out: Path, gvae: VAE | None = None, lr=3e-4, ch=SHADER_CH):
+    """The 3D-guided neural shader: next frame from its G-buffer + the reprojected previous frame.
+    With gvae, half the G-buffers go through it first, so the same weights can paint guided-dream's
+    predicted geometry. Trains in bf16 / fp16 like the diffusion baseline; reprojection stays fp32."""
+    if "gbuf" not in train:
+        raise ValueError("the shader trains on G-buffers: record the data with --guided")
+    camera = np.asarray(train["camera"], np.float32)
+    shader = NeuralShader(ch).to(device)
+    if gvae is not None:
+        gvae.eval().requires_grad_(False)
+    opt, sched = _opt(shader.parameters(), lr, steps)
+    ck = _Checkpoint(out, shader, opt, sched, {"ch": list(ch)})
+    start = ck.resume()
+    dtype = amp_dtype(device)
+    scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16)
+    t0, losses = time.time(), []
+    for step in range(start + 1, steps + 1):
+        target, g, hist, valid = shader_batch(_windows(train, 2, batch, ("frames", "gbuf", "cams")), device, camera, gvae)
+        with torch.autocast("cuda", dtype=dtype or torch.float16, enabled=dtype is not None):
+            loss = shader.loss(target, g, hist, valid)
+        opt.zero_grad(set_to_none=True)
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(shader.parameters(), 1.0)
+        scaler.step(opt)
+        scaler.update()
+        sched.step()
+        losses.append(loss.item())
+        _log("shader", step, steps, losses, t0, start)
+        ck.tick(step)
+    ck.done()
+    return shader

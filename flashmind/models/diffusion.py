@@ -15,11 +15,14 @@ SIGMA_DATA = 0.5
 
 
 class UNet(nn.Module):
-    def __init__(self, ctx: int, ch=(64, 128, 256), emb: int = 256):
+    """in_ch defaults to the frame plus ctx context frames; use_action=False drops the action embedding
+    (the neural shader is conditioned on a G-buffer instead, see models/guided.py)."""
+
+    def __init__(self, ctx: int, ch=(64, 128, 256), emb: int = 256, in_ch: int | None = None, use_action: bool = True):
         super().__init__()
-        self.act = nn.Embedding(N_ACTIONS, emb)
+        self.act = nn.Embedding(N_ACTIONS, emb) if use_action else None
         self.noise = nn.Sequential(nn.Linear(64, emb), nn.SiLU(), nn.Linear(emb, emb))
-        self.inp = nn.Conv2d(3 * (ctx + 1), ch[0], 3, padding=1)
+        self.inp = nn.Conv2d(in_ch or 3 * (ctx + 1), ch[0], 3, padding=1)
         self.down, self.up = nn.ModuleList(), nn.ModuleList()
         c = ch[0]
         for co in ch:
@@ -34,7 +37,8 @@ class UNet(nn.Module):
     def forward(self, x, ctx, action, c_noise):
         f = torch.exp(torch.linspace(0, math.log(1000), 32, device=x.device))
         a = c_noise[:, None] * f[None]
-        e = F.silu(self.noise(torch.cat([a.sin(), a.cos()], 1)) + self.act(action))
+        e = self.noise(torch.cat([a.sin(), a.cos()], 1))
+        e = F.silu(e + self.act(action) if self.act is not None else e)
         h = self.inp(torch.cat([x, ctx], 1))
         skips = []
         for i, (b1, b2) in enumerate(self.down):
@@ -59,9 +63,10 @@ def denoise(net: UNet, xn, sigma, ctx, action):
     return c_skip * xn + c_out * net(c_in * xn, ctx, action, sigma.log() / 4)
 
 
-def diffusion_loss(net: UNet, target, ctx, action):
+def diffusion_loss(net: UNet, target, ctx, action, ctx_noise: float = 0.1):
     b = target.shape[0]
-    ctx = ctx + 0.1 * torch.rand(b, 1, 1, 1, device=ctx.device) * torch.randn_like(ctx)
+    if ctx_noise:
+        ctx = ctx + ctx_noise * torch.rand(b, 1, 1, 1, device=ctx.device) * torch.randn_like(ctx)
     sigma = (torch.randn(b, device=target.device) * 1.2 - 0.4).exp()
     xn = target + sigma[:, None, None, None] * torch.randn_like(target)
     pred = denoise(net, xn, sigma, ctx, action)
@@ -82,17 +87,23 @@ class DiffusionWorldModel(nn.Module):
         self.ctx = ctx_frames[:, -self.ctx_len:].flatten(1, 2)
 
     @torch.no_grad()
-    def step(self, actions: torch.Tensor, sigma_max=5.0, sigma_min=0.002, rho=7) -> torch.Tensor:
-        dev = self.ctx.device
-        ramp = torch.linspace(0, 1, self.steps, device=dev)
-        sigmas = (sigma_max ** (1 / rho) + ramp * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))) ** rho
-        sigmas = torch.cat([sigmas, sigmas.new_zeros(1)])
-        b = self.ctx.shape[0]
-        x = torch.randn(b, 3, *self.ctx.shape[-2:], device=dev) * sigmas[0]
-        for i in range(self.steps):
-            sig = sigmas[i].expand(b)
-            d = (x - denoise(self.net, x, sig, self.ctx, actions)) / sigmas[i]
-            x = x + d * (sigmas[i + 1] - sigmas[i])
-        x = x.clamp(-1, 1)
+    def step(self, actions: torch.Tensor) -> torch.Tensor:
+        x = sample(self.net, self.ctx, actions, self.steps)
         self.ctx = torch.cat([self.ctx[:, 3:], x], 1)
         return x
+
+
+@torch.no_grad()
+def sample(net: UNet, ctx, action, steps: int, sigma_max=5.0, sigma_min=0.002, rho=7) -> torch.Tensor:
+    """Euler sampling on the EDM (Karras) schedule; steps=1 is a single denoiser call."""
+    dev = ctx.device
+    ramp = torch.linspace(0, 1, steps, device=dev)
+    sigmas = (sigma_max ** (1 / rho) + ramp * (sigma_min ** (1 / rho) - sigma_max ** (1 / rho))) ** rho
+    sigmas = torch.cat([sigmas, sigmas.new_zeros(1)])
+    b = ctx.shape[0]
+    x = torch.randn(b, 3, *ctx.shape[-2:], device=dev) * sigmas[0]
+    for i in range(steps):
+        sig = sigmas[i].expand(b)
+        d = (x - denoise(net, x, sig, ctx, action)) / sigmas[i]
+        x = x + d * (sigmas[i + 1] - sigmas[i])
+    return x.clamp(-1, 1)

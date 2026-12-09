@@ -21,12 +21,24 @@ import torch
 from PIL import Image, ImageDraw
 
 from .data import to_tensor, to_uint8
-from .gates import cost_gate
+from .gates import _start, cost_gate
+
+_EPISODE_KEYS = ("frames", "actions", "seeds", "gbuf", "cams")
+
+
+def _episodes(data, sl, actions=None):
+    """The episodes in slice sl, with everything a model's start() may need (G-buffers for guided models)."""
+    ep = {k: data[k][sl] for k in _EPISODE_KEYS if k in data}
+    ep.update({k: data[k] for k in ("world", "camera") if k in data})
+    if actions is not None:
+        ep["actions"] = actions[sl]
+    return ep
 
 
 @torch.no_grad()
-def _rollout(model, frames, actions, ctx, horizon, device):
-    model.start(to_tensor(frames[:, :ctx], device), torch.from_numpy(actions[:, : ctx - 1]).to(device))
+def _rollout(model, ep, ctx, horizon, device):
+    _start(model, ep, ctx, device)
+    actions = ep["actions"]
     out = []
     for k in range(horizon):
         out.append(to_uint8(model.step(torch.from_numpy(actions[:, ctx - 1 + k]).to(device))))
@@ -51,8 +63,8 @@ def evaluate_recorded(models, data, ctx, device, horizons=(1, 4, 16, 64), episod
         for i in range(0, e, batch):
             sl = slice(i, i + batch)
             real = frames[sl, ctx: ctx + hmax]
-            err.append(_mse(_rollout(model, frames[sl], actions[sl], ctx, hmax, device), real).mean((2, 3, 4)))
-            err_wrong.append(_mse(_rollout(model, frames[sl], wrong[sl], ctx, hmax, device), real).mean((2, 3, 4)))
+            err.append(_mse(_rollout(model, _episodes(data, sl), ctx, hmax, device), real).mean((2, 3, 4)))
+            err_wrong.append(_mse(_rollout(model, _episodes(data, sl, wrong), ctx, hmax, device), real).mean((2, 3, 4)))
         err, err_wrong = np.concatenate(err), np.concatenate(err_wrong)      # (E, hmax)
         r = {}
         for h in horizons:
@@ -60,7 +72,7 @@ def evaluate_recorded(models, data, ctx, device, horizons=(1, 4, 16, 64), episod
             r[f"mse@{h}"] = m
             r[f"psnr@{h}"] = float(10 * np.log10(1 / max(m, 1e-10)))
             r[f"action_gap@{h}"] = float(err_wrong[:, h - 1].mean() - m)
-        r.update(cost_gate(model, {"frames": frames[:1], "actions": actions[:1]}, ctx, device))
+        r.update(cost_gate(model, _episodes(data, slice(0, 1)), ctx, device))
         results[model.name] = r
         print(model.name, json.dumps({k: round(v, 5) if isinstance(v, float) else v for k, v in r.items()}), flush=True)
     return results
@@ -100,9 +112,8 @@ def dreams_recorded(models, data, ctx, device, out_dir: Path, episodes=(0, 1), s
 
     blocks, gif = [], []
     for ep in episodes:
-        f, a = frames[ep: ep + 1], actions[ep: ep + 1]
-        real = f[0, ctx: ctx + steps]
-        dreams = {m.name: _rollout(m, f, a, ctx, steps, device)[0] for m in models}
+        real = frames[ep, ctx: ctx + steps]
+        dreams = {m.name: _rollout(m, _episodes(data, slice(ep, ep + 1)), ctx, steps, device)[0] for m in models}
         blocks.append(np.concatenate([row("recording", real)] + [row(n, d) for n, d in dreams.items()], 0))
         if not gif:
             for t in range(steps):
