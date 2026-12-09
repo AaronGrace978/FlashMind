@@ -32,6 +32,10 @@ def main():
            "* `PRESET`: `'quick'` checks everything runs (minutes); `'full'` is the real run (2,000 worlds, ~6 h on an A100); "
            "`'a100'` is bigger (4,000 worlds, longer).\n"
            "* `RES`: `64` or `128` (128 costs about four times as much).\n"
+           "* `GUIDED`: also trains the 3D-guided models (`webgl` / `3d` only): every frame is recorded with a G-buffer "
+           "(cheap colour, normals, depth), then a G-VAE, a GRU over geometry and the 1-step neural shader are trained, "
+           "and `guided-dream`, `engine+shader` and `engine-cheap` join the results table. Guided data goes in its own "
+           "folder (it is about 3x bigger); models already trained in the same runs folder are reused.\n"
            "* `SAVE_TO_DRIVE`: keeps the data, checkpoints and results in Google Drive. If Colab disconnects, "
            "**Run all** again: finished stages are skipped and training resumes from its last checkpoint. "
            "When Google asks for permission, tick **every** box. If Drive won't mount, the notebook carries on without it "
@@ -45,6 +49,7 @@ def main():
              "BIOMES = 'all'        # 'all' or e.g. 'jungle,snow,city'          (webgl only)\n"
              "PRESET = 'full'       # 'quick', 'full' or 'a100'\n"
              "RES = 64              # 64 or 128\n"
+             "GUIDED = True         # 3D-guided neural shader + guided dream model (webgl / 3d only)\n"
              "SAVE_TO_DRIVE = True"),
         code("import os\nROOT = '/content'\n"
              "if SAVE_TO_DRIVE:\n"
@@ -70,9 +75,11 @@ def main():
              "              'then the Drive icon, allow every permission, and run all again.')\n"
              "WEB = WORLD == 'webgl'\n"
              "TAG = f\"webgl_{LOOK}_{BIOMES.replace(',', '-')}_{RES}_{PRESET}\" if WEB else f'{WORLD}_{RES}_{PRESET}'\n"
+             "GUIDED = GUIDED and WORLD in ('webgl', '3d')\n"
+             "GFLAG = '--guided' if GUIDED else ''\n"
              "FLAGS = f'--world {WORLD}' + (f' --look {LOOK} --biomes {BIOMES}' if WEB else '')\n"
              "# webgl data takes a while to render, so it is kept on Drive too; numpy data is rebuilt locally in minutes\n"
-             "DATA = f'{ROOT}/data/{TAG}' if WEB else f'/content/data/{TAG}'\n"
+             "DATA = (f'{ROOT}/data/{TAG}' if WEB else f'/content/data/{TAG}') + ('-g' if GUIDED else '')\n"
              "RUNS = f'{ROOT}/runs/{TAG}'\n"
              "os.makedirs(RUNS, exist_ok=True)\n"
              "print('data ->', DATA)\nprint('runs ->', RUNS)"),
@@ -92,8 +99,8 @@ def main():
         code("from IPython.display import Image as Img, Markdown, display\n"
              "!python -m flashmind.cli tour {FLAGS} --res {RES} --runs {RUNS}\n"
              "display(Img(f'{RUNS}/tour.png'))\ndisplay(Img(f'{RUNS}/tour.gif'))"),
-        md("## Train and evaluate\n\nRender the data → VAE → latent GRU → action-shuffled GRU (control experiment) → diffusion → gates → pictures."),
-        code("!python -m flashmind.cli all {FLAGS} --preset {PRESET} --res {RES} --data {DATA} --runs {RUNS}"),
+        md("## Train and evaluate\n\nRender the data → VAE → latent GRU → action-shuffled GRU (control experiment) → diffusion → (GUIDED: G-VAE → geometry GRU → neural shader) → gates → pictures."),
+        code("!python -m flashmind.cli all {FLAGS} {GFLAG} --preset {PRESET} --res {RES} --data {DATA} --runs {RUNS}"),
         md("## Results\n\nScored on held-out worlds. `latent-gru-shuffled` was trained with scrambled actions: "
            "a model that really follows the controls must beat it on Control, Walls and the round trips."),
         code("display(Markdown(open(f'{RUNS}/results.md').read()))"),
