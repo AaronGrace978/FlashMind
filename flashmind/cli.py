@@ -18,11 +18,12 @@ import numpy as np
 import torch
 
 from .data import STALE, TEST_SEED0, WORLDS, _renderer_world, check_frames, load, make_splits, record_checked
-from .models import (CopyLast, DiffusionWorldModel, EngineCheap, EngineShaderModel, GuidedDreamModel, LatentGRUWorldModel,
-                     NeuralShader, VAE)
-from .models.diffusion import UNet
-from .models.latent_gru import LatentGRUCore
-from .train import on_device, train_core, train_diffusion, train_shader, train_vae
+from .models import CopyLast, DiffusionWorldModel, EngineCheap, EngineShaderModel, GuidedDreamModel, LatentGRUWorldModel
+from .models.diffusion import load_unet
+from .models.guided import load_shader
+from .models.latent_gru import load_core
+from .models.vae import load_vae
+from .train import ARCH, on_device, train_core, train_diffusion, train_shader, train_vae
 
 PRESETS = {
     #   worlds, val worlds, steps per episode, training steps per model, batch, held-out test worlds
@@ -45,36 +46,26 @@ def gates_for(world: str):
     return g
 
 
-def _load(path: Path, module, dev):
-    module.load_state_dict(torch.load(path, map_location=dev)["state"])
-    return module.to(dev).eval()
-
-
 def load_models(runs: Path, dev, diffusion_steps=(1, 4), guided=True):
     models = [CopyLast()]
     if (runs / "vae.pt").exists():
-        vae = VAE().to(dev)
-        vae.load_state_dict(torch.load(runs / "vae.pt", map_location=dev)["state"])
+        vae = load_vae(runs / "vae.pt", dev)
         for fname, name in (("core.pt", "latent-gru"), ("core_shuffled.pt", "latent-gru-shuffled")):
             if (runs / fname).exists():
-                core = LatentGRUCore().to(dev)
-                core.load_state_dict(torch.load(runs / fname, map_location=dev)["state"])
-                m = LatentGRUWorldModel(vae, core).eval()
+                m = LatentGRUWorldModel(vae, load_core(runs / fname, dev)).eval()
                 m.name = name
                 models.append(m)
     if (runs / "diffusion.pt").exists():
-        ck = torch.load(runs / "diffusion.pt", map_location=dev)
-        net = UNet(ck["ctx"]).to(dev)
-        net.load_state_dict(ck["state"])
+        net, ctx = load_unet(runs / "diffusion.pt", dev)
         for s in diffusion_steps:
-            m = DiffusionWorldModel(net.eval(), ck["ctx"], steps=s)
+            m = DiffusionWorldModel(net.eval(), ctx, steps=s)
             m.name = f"diffusion-{s}step"
             models.append(m)
     if guided and (runs / "shader.pt").exists():
-        shader = _load(runs / "shader.pt", NeuralShader(torch.load(runs / "shader.pt", map_location=dev)["ch"]), dev)
+        shader = load_shader(runs / "shader.pt", dev)
         if (runs / "gvae.pt").exists() and (runs / "gcore.pt").exists():
-            gvae = _load(runs / "gvae.pt", VAE(in_ch=7), dev)
-            models.append(GuidedDreamModel(gvae, _load(runs / "gcore.pt", LatentGRUCore(), dev), shader).eval())
+            gvae = load_vae(runs / "gvae.pt", dev).eval()
+            models.append(GuidedDreamModel(gvae, load_core(runs / "gcore.pt", dev).eval(), shader).eval())
         models += [EngineCheap(), EngineShaderModel(shader).eval()]       # engine in the loop: not world models
     return models
 
@@ -154,6 +145,7 @@ def main():
     p.add_argument("--fresh", action="store_true", help="redo stages whose outputs already exist")
     p.add_argument("--guided", action="store_true",
                    help="3d / webgl: also record G-buffers and train the 3D-guided shader and dream model")
+    p.add_argument("--retrain", action="store_true", help="retrain every model but keep the recorded data")
     p.add_argument("--look", default="hd", help="webgl only: hd, lowpoly, cel, paper or comic")
     p.add_argument("--biomes", default="all", help="webgl only: all, or a list such as jungle,snow,city")
     p.add_argument("--train-worlds", type=int, default=None, help="override the preset's number of training worlds")
@@ -190,16 +182,27 @@ def main():
             print(f"wrote {path}")
         return
     run_all = cmd == "all"
+    redone = set()
 
-    def todo(stage: str, path: Path) -> bool:
-        if cmd == stage:
-            return True
-        if not run_all:
-            return False
-        if path.exists() and not args.fresh:
-            print(f"skip {stage}: {path} exists (--fresh to redo)", flush=True)
-            return False
-        return True
+    def stale(path: Path, kind: str) -> bool:
+        return torch.load(path, map_location="cpu").get("arch") != ARCH[kind]
+
+    def todo(stage: str, path: Path, kind: str | None = None, needs: str | None = None) -> bool:
+        go = cmd == stage
+        if not go and run_all:
+            if not path.exists() or args.fresh or (args.retrain and kind):
+                go = True
+            elif kind and stale(path, kind):
+                print(f"{stage}: {path} is from an older model version, retraining", flush=True)
+                go = True
+            elif needs in redone:
+                print(f"{stage}: {needs} was retrained, so this is too", flush=True)
+                go = True
+            else:
+                print(f"skip {stage}: {path} exists (--fresh to redo everything, --retrain to redo models)", flush=True)
+        if go:
+            redone.add(stage)
+        return go
 
     if todo("data", data_dir / "train.npz"):
         make_splits(data_dir, cfg["train"], cfg["val"], cfg["steps"], args.world, args.res, fresh=args.fresh,
@@ -217,29 +220,27 @@ def main():
         return train
 
     def vae():
-        v = VAE().to(dev)
-        v.load_state_dict(torch.load(runs / "vae.pt", map_location=dev)["state"])
-        return v
+        return load_vae(runs / "vae.pt", dev)
 
-    if todo("train-vae", runs / "vae.pt"):
+    if todo("train-vae", runs / "vae.pt", "vae"):
         train_vae(train_data(), dev, cfg["vae"], cfg["batch"], runs / "vae.pt")
-    if todo("train-core", runs / "core.pt"):
+    if todo("train-core", runs / "core.pt", "core", needs="train-vae"):
         train_core(train_data(), vae(), dev, cfg["core"], cfg["batch"], runs / "core.pt", ctx=CTX)
-    if todo("train-core-shuffled", runs / "core_shuffled.pt"):
+    if todo("train-core-shuffled", runs / "core_shuffled.pt", "core", needs="train-vae"):
         train_core(train_data(), vae(), dev, cfg["core"], cfg["batch"], runs / "core_shuffled.pt", ctx=CTX,
                    shuffle_actions=True)
-    if todo("train-diffusion", runs / "diffusion.pt"):
+    if todo("train-diffusion", runs / "diffusion.pt", "diffusion"):
         train_diffusion(train_data(), dev, cfg["diffusion"], cfg["batch"], runs / "diffusion.pt", ctx=CTX)
 
     def gvae():
-        return _load(runs / "gvae.pt", VAE(in_ch=7), dev)
+        return load_vae(runs / "gvae.pt", dev)
 
     if guided:   # the 3D-guided models: G-VAE, then the GRU over G-buffer latents, then the shader
-        if todo("train-gvae", runs / "gvae.pt"):
+        if todo("train-gvae", runs / "gvae.pt", "vae"):
             train_vae(train_data(), dev, cfg["vae"], cfg["batch"], runs / "gvae.pt", key="gbuf")
-        if todo("train-gcore", runs / "gcore.pt"):
+        if todo("train-gcore", runs / "gcore.pt", "core", needs="train-gvae"):
             train_core(train_data(), gvae(), dev, cfg["core"], cfg["batch"], runs / "gcore.pt", ctx=CTX, key="gbuf")
-        if todo("train-shader", runs / "shader.pt"):
+        if todo("train-shader", runs / "shader.pt", "shader", needs="train-gvae"):
             train_shader(train_data(), dev, cfg["diffusion"], cfg["batch"], runs / "shader.pt",
                          gvae=gvae() if (runs / "gvae.pt").exists() else None)
     train = None

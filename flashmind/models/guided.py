@@ -45,14 +45,14 @@ class NeuralShader(nn.Module):
     def __init__(self, ch=SHADER_CH, emb: int = 128, steps: int = 1):
         super().__init__()
         self.ch, self.steps = tuple(ch), steps
-        self.net = UNet(0, self.ch, emb, in_ch=3 + COND_CH, use_action=False)
+        self.net = UNet(0, self.ch, emb, ctx_noise_cond=False, in_ch=3 + COND_CH, use_action=False)
 
     @staticmethod
     def cond(gbuf, hist, valid):
         return torch.cat([gbuf, hist, valid], 1)
 
     def loss(self, target, gbuf, hist, valid):
-        return diffusion_loss(self.net, target, self.cond(gbuf, hist, valid), None, ctx_noise=0.0)
+        return diffusion_loss(self.net, target, self.cond(gbuf, hist, valid), None, ctx_noise=False)
 
     @torch.no_grad()
     def forward(self, gbuf, hist, valid, steps: int | None = None):
@@ -137,6 +137,13 @@ class GuidedDreamModel(_Guided):
         g = self.gvae.decode(self.z).clamp(-1, 1)
         # the camera moves as the key says (walls ignored): only used to line up the shader's own history
         return self._shade(self.shader, g, advance(self.cam, actions, self.camera))
+
+
+def load_shader(path, device) -> NeuralShader:
+    ck = torch.load(path, map_location=device)
+    shader = NeuralShader(ck["ch"]).to(device)
+    shader.load_state_dict(ck["state"])
+    return shader.eval()
 
 
 def guide_context(test: dict, idx, ctx: int, device) -> dict:
