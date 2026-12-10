@@ -73,19 +73,37 @@ class _Checkpoint:
 
     def tick(self, step: int) -> None:
         if time.time() - self.last > SAVE_EVERY_S:
-            torch.save({"state": self.model.state_dict(), "opt": self.opt.state_dict(),
-                        "sched": self.sched.state_dict(), "step": step, "arch": self.extra.get("arch")},
-                       self.partial)
+            _save({"state": self.model.state_dict(), "opt": self.opt.state_dict(),
+                   "sched": self.sched.state_dict(), "step": step, "arch": self.extra.get("arch")}, self.partial)
             self.last = time.time()
 
     def done(self) -> None:
-        torch.save({"state": self.model.state_dict(), **self.extra}, self.out)
+        _save({"state": self.model.state_dict(), **self.extra}, self.out)
         self.partial.unlink(missing_ok=True)
 
 
+def _save(obj, path: Path) -> None:
+    """Write to a temporary file, then rename: a runtime that dies mid-save (Colab, Drive) never
+    leaves a half-written checkpoint behind, so the next run can always resume."""
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(path)
+
+
+_LAST: dict = {}
+
+
 def _log(name, step, steps, losses, t0, start):
+    """Speed over the last stretch, not since the start: the GRUs' rollout curriculum makes each step
+    longer for the first 30% of training (1 -> 12 free steps), so an average since the start keeps
+    falling long after the real speed has settled, and the ETA from it is too high."""
     if step % max(1, steps // 20) == 0 or step == steps:
-        rate = (step - start) / max(time.time() - t0, 1e-6)
+        now = time.time()
+        t_prev, s_prev = _LAST.get(name, (t0, start))
+        if s_prev >= step or t_prev < t0:
+            t_prev, s_prev = t0, start
+        rate = (step - s_prev) / max(now - t_prev, 1e-6)
+        _LAST[name] = (now, step)
         eta = (steps - step) / max(rate, 1e-6)
         print(f"[{name}] step {step:>6}/{steps}  loss {np.mean(losses[-200:]):.5f}  "
               f"{rate:.1f} it/s  eta {eta / 60:.0f} min", flush=True)

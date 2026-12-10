@@ -81,15 +81,34 @@ def evaluate(runs: Path, n_test: int, dev, world: str, res: int):
     g = gates_for(world)
     models = load_models(runs, dev, guided=world == "3d" or world.startswith("webgl"))
     guided = any(getattr(m, "guided", False) for m in models)
-    test = record_checked(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res, where="test worlds",
-                          gbuffer=guided)
+    # Both the test episodes and each model's scores are saved as they finish, so a run that stops
+    # (a Colab disconnect) picks up at the next unscored model instead of starting the gates over.
+    test_file = runs / f"test_{world.replace(':', '_').replace(',', '-')}_{res}_{n_test}{'_g' if guided else ''}.npz"
+    if test_file.exists():
+        test = load(test_file)
+        print(f"test worlds: reusing {test_file.name}", flush=True)
+    else:
+        test = record_checked(range(TEST_SEED0, TEST_SEED0 + n_test), CTX - 1 + 64, world, res, where="test worlds",
+                              gbuffer=guided)
+        np.savez(test_file.with_name(test_file.stem + ".tmp.npz"), **test)
+        test_file.with_name(test_file.stem + ".tmp.npz").replace(test_file)
+    stamp = {p.name: p.stat().st_mtime for p in sorted(runs.glob("*.pt"))}   # retrained models are scored again
+    partial = runs / "results.partial.json"
+    done = json.loads(partial.read_text()) if partial.exists() else {}
+    if done.get("stamp") != stamp or done.get("test") != test_file.name:
+        done = {"stamp": stamp, "test": test_file.name, "results": {}}
     results = {}
     for model in models:
         print(f"\n== {model.name} ==", flush=True)
+        if model.name in done["results"]:
+            results[model.name] = done["results"][model.name]
+            print("already scored in an earlier run", flush=True)
+            continue
         r = {}
         for gate in (g.control_gate, g.rollout_gate, g.memory_gate, g.cost_gate):
             r.update(gate(model, test, CTX, dev))
-        results[model.name] = r
+        results[model.name] = done["results"][model.name] = r
+        partial.write_text(json.dumps(done, indent=1))
         print(json.dumps(r, indent=1), flush=True)
     meta = f"{world} world · {res}x{res} · held-out worlds: {n_test} · device: {dev}"
     if guided:
